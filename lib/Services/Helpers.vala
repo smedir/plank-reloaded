@@ -53,7 +53,7 @@ namespace Plank {
       return current_workspace_only;
     }
 
-    public static int window_count (Bamf.Application? app, DefaultApplicationDockItemProvider? provider) {
+    public static int window_count (Xfw.Application? app, DefaultApplicationDockItemProvider? provider) {
       int window_count = 0;
 
       if (app == null) {

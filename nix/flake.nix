@@ -28,7 +28,7 @@
         pkgs.pkg-config
         pkgs.vala
         pkgs.glib
-        pkgs.bamf
+        pkgs.libxfce4windowing
         pkgs.wrapGAppsHook  # Added for GSettings support
       ];
 

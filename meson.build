@@ -205,7 +205,6 @@ add_project_arguments(
 glib_version_required = '2.48.0'
 gtk_version_required = '3.10.0'
 gdk_pixbuf_version_required = '2.26.0'
-bamf_version_required = '0.4.0'
 cairo_version_required = '1.13'
 
 gio_dep = [
@@ -219,13 +218,12 @@ gtk_dep = [
 ]
 dependency('gdk-pixbuf-2.0', version: '>= @0@'.format(gdk_pixbuf_version_required))
 gee_dep = dependency('gee-0.8')
-bamf_dep = dependency('libbamf3', version: '>= @0@'.format(bamf_version_required))
 dependency('cairo', version: '>= @0@'.format(cairo_version_required))
 gnomemenu_dep = dependency('libgnome-menu-3.0')
 posix_dep = vala.find_library('posix')
 m_dep = cc.find_library('m', required: false)
 
-plank_base_dep = [gio_dep, gee_dep, gtk_dep, bamf_dep, libxfw_dep]
+plank_base_dep = [gio_dep, gee_dep, gtk_dep, libxfw_dep]
 
 # Support dynamic quicklists provided with dbusmenu
 enable_dbusmenu = get_option('enable-dbusmenu')

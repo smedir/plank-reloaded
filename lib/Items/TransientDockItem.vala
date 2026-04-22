@@ -31,7 +31,7 @@ namespace Plank
 		
 		uint delayed_update_timer_id = 0U;
 		
-		internal TransientDockItem.with_application (Bamf.Application app)
+		internal TransientDockItem.with_application (Xfw.Application app)
 		{
 			GLib.Object (Prefs: new DockItemPreferences (), App: app);
 		}
@@ -44,7 +44,7 @@ namespace Plank
 		construct
 		{
 			if (App != null) {
-				unowned string? launcher = App.get_desktop_file ();
+				unowned string? launcher = launcher_uri_for_application (App);
 				if (launcher == null || launcher == "") {
 					Text = App.get_name ();
 					update_forced_pixbuf ();
@@ -70,6 +70,9 @@ namespace Plank
 		void update_forced_pixbuf ()
 		{
 			if (delayed_update_timer_id > 0U)
+				return;
+
+			if (App == null)
 				return;
 			
 			ForcePixbuf = WindowControl.get_app_icon (App);

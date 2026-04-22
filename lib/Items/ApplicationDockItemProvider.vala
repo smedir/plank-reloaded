@@ -47,6 +47,7 @@ namespace Plank {
       Paths.ensure_directory_exists (LaunchersDir);
 
       Matcher.get_default ().application_opened.connect (app_opened);
+      Matcher.get_default ().application_closed.connect (app_closed);
 
       try {
         items_monitor = LaunchersDir.monitor_directory (0);
@@ -60,6 +61,7 @@ namespace Plank {
       queued_files = null;
 
       Matcher.get_default ().application_opened.disconnect (app_opened);
+      Matcher.get_default ().application_closed.disconnect (app_closed);
 
       if (items_monitor != null) {
         items_monitor.changed.disconnect (handle_items_dir_changed);
@@ -68,21 +70,16 @@ namespace Plank {
       }
     }
 
-    protected unowned ApplicationDockItem ? item_for_application (Bamf.Application app) {
-      var app_desktop_file = app.get_desktop_file ();
-      if (app_desktop_file != null && app_desktop_file.has_prefix ("/"))
-        try {
-          app_desktop_file = Filename.to_uri (app_desktop_file);
-        } catch (ConvertError e) {
-          warning (e.message);
-        }
+    protected unowned ApplicationDockItem ? item_for_application (Xfw.Application app) {
+      var app_class_id = app.get_class_id ();
+      var app_desktop_file = "application://%s.desktop".printf (app_class_id);
 
       foreach (var item in internal_elements) {
         unowned ApplicationDockItem? appitem = (item as ApplicationDockItem);
         if (appitem == null)
           continue;
 
-        unowned Bamf.Application? item_app = appitem.App;
+        unowned Xfw.Application? item_app = appitem.App;
         if (item_app != null && item_app == app)
           return appitem;
 
@@ -94,7 +91,7 @@ namespace Plank {
       return null;
     }
 
-    static File ? desktop_file_for_application_uri (string app_uri) {
+    internal static File ? desktop_file_for_application_uri (string app_uri) {
       foreach (var folder in Paths.DataDirFolders) {
         var applications_folder = folder.get_child ("applications");
         if (!applications_folder.query_exists ())
@@ -184,13 +181,19 @@ namespace Plank {
       return item_list.to_array ();
     }
 
-    protected virtual void app_opened (Bamf.Application app) {
+    protected virtual void app_opened (Xfw.Application app) {
       // Ensure windowing backend is initialized before matching running windows.
       WindowingAdapter.initialize ();
 
       unowned ApplicationDockItem? found = item_for_application (app);
       if (found != null)
         found.App = app;
+    }
+
+    protected virtual void app_closed (Xfw.Application app) {
+      unowned ApplicationDockItem? found = item_for_application (app);
+      if (found != null)
+        found.close_application ();
     }
 
     protected void delay_items_monitor () {

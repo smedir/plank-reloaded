@@ -65,18 +65,10 @@ namespace Plank {
     DbusmenuGtk.Client? Quicklist { get; set; default = null; }
 #endif
 
-    Bamf.Application ? app = null;
-    public Bamf.Application? App {
+    Xfw.Application ? app = null;
+    Gee.HashSet<Xfw.Window> tracked_windows;
+    public Xfw.Application? App {
       internal get {
-        // Nasty hack for libreoffice as workarround
-        // closing libreoffice results in destroying its Bamf.Application object
-        // and creating a new object which renders our reference useless
-        // https://bugs.launchpad.net/bamf/+bug/1026426
-        // https://bugs.launchpad.net/plank/+bug/1029555
-        warn_if_fail (app == null || (app is Bamf.Application));
-        if (app != null && !(app is Bamf.Application))
-          app = null;
-
         return app;
       }
       internal construct set {
@@ -91,7 +83,7 @@ namespace Plank {
         if (app != null) {
           app_signals_connect (app);
           initialize_states ();
-          if (app.is_running () && app.is_user_visible ())
+          if (is_running ())
             app_window_added ();
         } else {
           reset_application_status ();
@@ -129,6 +121,7 @@ namespace Plank {
       supported_mime_types = new Gee.ArrayList<string> ();
       actions = new Gee.ArrayList<string> ();
       actions_map = new Gee.HashMap<string, string> ();
+      tracked_windows = new Gee.HashSet<Xfw.Window> ();
 
       load_from_launcher ();
     }
@@ -144,60 +137,46 @@ namespace Plank {
 #endif
     }
 
-    void app_signals_connect (Bamf.Application app) {
-      app.active_changed.connect_after (handle_active_changed);
-      app.name_changed.connect_after (handle_name_changed);
-      app.running_changed.connect_after (handle_running_changed);
-      app.urgent_changed.connect_after (handle_urgent_changed);
-      app.user_visible_changed.connect_after (handle_user_visible_changed);
-      app.child_added.connect_after (handle_window_added);
-      app.child_removed.connect_after (handle_window_removed);
-      app.closed.connect_after (handle_closed);
+    void app_signals_connect (Xfw.Application app) {
+      app.icon_changed.connect_after (handle_app_icon_changed);
+
+      var matcher = Matcher.get_default ();
+      matcher.active_window_changed.connect_after (handle_active_window_changed);
+      matcher.window_opened.connect_after (handle_window_added);
+      matcher.window_closed.connect_after (handle_window_removed);
+
+      sync_tracked_windows ();
     }
 
-    void app_signals_disconnect (Bamf.Application app) {
-      app.active_changed.disconnect (handle_active_changed);
-      app.name_changed.disconnect (handle_name_changed);
-      app.running_changed.disconnect (handle_running_changed);
-      app.urgent_changed.disconnect (handle_urgent_changed);
-      app.user_visible_changed.disconnect (handle_user_visible_changed);
-      app.child_added.disconnect (handle_window_added);
-      app.child_removed.disconnect (handle_window_removed);
-      app.closed.disconnect (handle_closed);
+    void app_signals_disconnect (Xfw.Application app) {
+      app.icon_changed.disconnect (handle_app_icon_changed);
+
+      var matcher = Matcher.get_default ();
+      matcher.active_window_changed.disconnect (handle_active_window_changed);
+      matcher.window_opened.disconnect (handle_window_added);
+      matcher.window_closed.disconnect (handle_window_removed);
+
+      disconnect_all_tracked_windows ();
     }
 
     void initialize_states ()
     requires (App != null)
     {
-      handle_active_changed (App.is_active ());
-      handle_urgent_changed (App.is_urgent ());
+      handle_active_changed (has_active_window ());
+      handle_urgent_changed (has_urgent_window ());
 
       update_indicator (UpdateIndicatorEvent.INITIALIZE);
     }
 
     public bool is_running () {
-      return (App != null && App.is_running ());
+      return (App != null && WindowControl.has_window (App));
     }
 
     public bool is_window () {
       if (App == null)
         return false;
 
-      unowned string? desktop_file = App.get_desktop_file ();
-      return (desktop_file == null || desktop_file == "");
-    }
-
-    void handle_user_visible_changed (bool user_visible) {
-      if (user_visible)
-        app_window_added ();
-      else
-        app_window_removed ();
-    }
-
-    void handle_closed () {
-      App = null;
-
-      app_closed ();
+      return launcher_uri_for_application (App) == null;
     }
 
     void handle_active_changed (bool is_active) {
@@ -210,23 +189,6 @@ namespace Plank {
         LastActive = GLib.get_monotonic_time ();
         State &= ~ItemState.ACTIVE;
       }
-    }
-
-    void handle_name_changed (string old_name, string new_name) {
-      // do nothing if name and icon are coming from the desktop-file
-      if (this is TransientDockItem)
-        Text = new_name;
-    }
-
-    void handle_running_changed (bool is_running) {
-      if (!is_running) {
-        reset_application_status ();
-        return;
-      }
-
-      update_indicator (UpdateIndicatorEvent.RUNNING_CHANGED);
-
-      app_window_added ();
     }
 
     public void set_urgent (bool is_urgent) {
@@ -244,22 +206,132 @@ namespace Plank {
       }
     }
 
-    void handle_window_added (Bamf.View? child) {
-      if (!(child is Bamf.Window))
+    [CCode (instance_pos = -1)]
+    void handle_window_added (Xfw.Window child) {
+      if (App == null || !WindowingAdapter.application_owns_window (App, child))
         return;
 
+      connect_tracked_window (child);
+      handle_active_changed (has_active_window ());
+      handle_urgent_changed (has_urgent_window ());
       update_indicator (UpdateIndicatorEvent.WINDOW_ADDED);
-
       app_window_added ();
     }
 
-    void handle_window_removed (Bamf.View? child) {
-      if (!(child is Bamf.Window))
+    [CCode (instance_pos = -1)]
+    void handle_window_removed (Xfw.Window child) {
+      if (!tracked_windows.remove (child))
         return;
 
+      disconnect_tracked_window (child);
+      handle_active_changed (has_active_window ());
+      handle_urgent_changed (has_urgent_window ());
       update_indicator (UpdateIndicatorEvent.WINDOW_REMOVED);
-
       app_window_removed ();
+    }
+
+    [CCode (instance_pos = -1)]
+    void handle_active_window_changed (Xfw.Window? previous, Xfw.Window? current) {
+      if (App == null)
+        return;
+
+      bool was_active = previous != null && WindowingAdapter.application_owns_window (App, previous);
+      bool is_active = current != null && WindowingAdapter.application_owns_window (App, current);
+      if (was_active != is_active)
+        handle_active_changed (is_active);
+    }
+
+    [CCode (instance_pos = -1)]
+    void handle_app_icon_changed () {
+      if (!(this is TransientDockItem) || App == null)
+        return;
+
+      Text = App.get_name ();
+      ForcePixbuf = WindowControl.get_app_icon (App);
+    }
+
+    [CCode (instance_pos = -1)]
+    void handle_window_name_changed () {
+      if (this is TransientDockItem && App != null)
+        Text = App.get_name ();
+    }
+
+    [CCode (instance_pos = -1)]
+    void handle_window_state_changed (Xfw.WindowState changed_mask, Xfw.WindowState new_state) {
+      handle_active_changed (has_active_window ());
+      handle_urgent_changed (has_urgent_window ());
+    }
+
+    [CCode (instance_pos = -1)]
+    void handle_window_closed () {
+      handle_active_changed (has_active_window ());
+      handle_urgent_changed (has_urgent_window ());
+    }
+
+    void sync_tracked_windows () {
+      disconnect_all_tracked_windows ();
+      if (App == null)
+        return;
+
+      foreach (unowned Xfw.Window window in App.get_windows ()) {
+        if (window != null)
+          connect_tracked_window (window);
+      }
+    }
+
+    void connect_tracked_window (Xfw.Window window) {
+      if (!tracked_windows.add (window))
+        return;
+
+      window.state_changed.connect_after (handle_window_state_changed);
+      window.name_changed.connect_after (handle_window_name_changed);
+      window.closed.connect_after (handle_window_closed);
+    }
+
+    void disconnect_tracked_window (Xfw.Window window) {
+      window.state_changed.disconnect (handle_window_state_changed);
+      window.name_changed.disconnect (handle_window_name_changed);
+      window.closed.disconnect (handle_window_closed);
+    }
+
+    void disconnect_all_tracked_windows () {
+      foreach (unowned Xfw.Window window in tracked_windows)
+        disconnect_tracked_window (window);
+      tracked_windows.clear ();
+    }
+
+    bool has_active_window () {
+      foreach (unowned Xfw.Window window in tracked_windows)
+        if (window != null && window.is_active ())
+          return true;
+      return false;
+    }
+
+    bool has_urgent_window () {
+      foreach (unowned Xfw.Window window in tracked_windows)
+        if (window != null && window.is_urgent ())
+          return true;
+      return false;
+    }
+
+    internal static string? launcher_uri_for_application (Xfw.Application app) {
+      unowned string class_id = app.get_class_id ();
+      if (class_id == null || class_id == "")
+        return null;
+
+      var launcher_uri = "application://%s.desktop".printf (class_id);
+      if (ApplicationDockItemProvider.desktop_file_for_application_uri (launcher_uri) != null)
+        return launcher_uri;
+
+      return null;
+    }
+
+    internal void close_application () {
+      if (App == null)
+        return;
+
+      App = null;
+      app_closed ();
     }
 
     public void external_update_indicator () {
@@ -418,9 +490,10 @@ namespace Plank {
     public override Gee.ArrayList<Gtk.MenuItem> get_menu_items () {
       var items = new Gee.ArrayList<Gtk.MenuItem> ();
 
-      GLib.List<weak Bamf.Window>? windows = null;
+      GLib.List<Xfw.Window>? windows = null;
       if (App != null)
         windows = App.get_windows ();
+      unowned Xfw.Application? app = App;
 
       var window_count = 0U;
       unowned DefaultApplicationDockItemProvider? default_provider = (Container as DefaultApplicationDockItemProvider);
@@ -438,12 +511,12 @@ namespace Plank {
       }
 
       var event_time = Gtk.get_current_event_time ();
-      if (is_running () && window_count > 0) {
+      if (is_running () && window_count > 0 && app != null) {
         var item = create_menu_item ((window_count > 1 ? _("_Close All") : _("_Close")), "window-close-symbolic;;window-close");
         if (Helpers.current_workspace_only (default_provider)) {
-          item.activate.connect (() => WindowControl.close_all_in_workspace (App, event_time));
+          item.activate.connect (() => WindowControl.close_all_in_workspace (app, event_time));
         } else {
-          item.activate.connect (() => WindowControl.close_all (App, event_time));
+          item.activate.connect (() => WindowControl.close_all (app, event_time));
         }
         items.add (item);
       }
@@ -487,7 +560,7 @@ namespace Plank {
         unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
 
         foreach (var window in windows) {
-          if (window == null || window.get_transient () != null || !window.is_user_visible ()) {
+          if (window == null || window.is_skip_tasklist ()) {
             continue;
           }
 
@@ -496,7 +569,7 @@ namespace Plank {
           }
 
           var pbuf = WindowControl.get_window_icon (window);
-          var window_name = window.get_name ();
+          var window_name = window.get_name () ?? Text;
           window_name = shorten_window_name (window_name);
           window_name = Helpers.truncate_middle (window_name, MAX_WINDOW_NAME_LENGTH);
 
@@ -786,7 +859,9 @@ namespace Plank {
     void unity_update_application_uri () {
       unity_application_uri = null;
 
-      unowned string? desktop_file = (App != null ? App.get_desktop_file () : Launcher);
+      unowned string? desktop_file = Launcher;
+      if (App != null)
+        desktop_file = launcher_uri_for_application (App);
       if (desktop_file == null || desktop_file == "")
         return;
 

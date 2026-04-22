@@ -86,7 +86,8 @@ namespace Plank {
           if (transient == null || transient.App == null) {
             item.IsAttached = true;
           } else {
-            item.IsAttached = WindowControl.has_window (transient.App);
+            unowned Xfw.Application? app = transient.App;
+            item.IsAttached = (app != null && WindowControl.has_window (app));
           }
 
           if (update_indicator && item.IsAttached) {
@@ -123,7 +124,7 @@ namespace Plank {
       Matcher.get_default ().set_favorites (favs);
     }
 
-    protected override void app_opened (Bamf.Application app) {
+    protected override void app_opened (Xfw.Application app) {
       unowned ApplicationDockItem? found = item_for_application (app);
       if (found != null) {
         found.App = app;
@@ -135,7 +136,7 @@ namespace Plank {
 
       // Make sure plank never shows up if we don't want the dock item.
       if (!Prefs.ShowDockItem) {
-        string? desktop_file = app.get_desktop_file ();
+        string? desktop_file = ApplicationDockItem.launcher_uri_for_application (app);
         if (desktop_file != null && desktop_file.contains ("plank.desktop")) {
           return;
         }
@@ -311,11 +312,11 @@ namespace Plank {
     }
 
     protected override void handle_item_deleted (DockItem item) {
-      unowned Bamf.Application? app = null;
+      unowned Xfw.Application? app = null;
       if (item is ApplicationDockItem)
         app = ((ApplicationDockItem) item).App;
 
-      if (app == null || !app.is_running () || Prefs.PinnedOnly) {
+      if (app == null || !WindowControl.has_window (app) || Prefs.PinnedOnly) {
         remove (item);
         return;
       }

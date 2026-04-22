@@ -68,62 +68,37 @@ namespace Plank {
       }
     }
 
-    public static unowned Gdk.Pixbuf? get_app_icon (Bamf.Application app) {
-      unowned Gdk.Pixbuf? pbuf = null;
+    public static unowned Gdk.Pixbuf? get_app_icon (Xfw.Application app) {
+      unowned Gdk.Pixbuf? pbuf = app.get_icon (48, 1);
+      if (pbuf != null && !app.icon_is_fallback ())
+        return pbuf;
 
-      Array<uint32>? xids = app.get_xids ();
-
-      warn_if_fail (xids != null);
-
-      for (var i = 0; xids != null && i < xids.length && pbuf == null; i++) {
-        unowned Xfw.Window? window = WindowingAdapter.get_window_for_xid (xids.index (i));
+      foreach (unowned Xfw.Window window in get_ordered_window_stack (app)) {
         if (window == null)
           continue;
 
         pbuf = window.get_icon (48, 1);
-        if (window.icon_is_fallback ())
-          pbuf = null;
-
-        break;
+        if (pbuf != null && !window.icon_is_fallback ())
+          return pbuf;
       }
 
-      return pbuf;
+      return null;
     }
 
-    public static unowned Gdk.Pixbuf? get_window_icon (Bamf.Window window) {
-      unowned Xfw.Window? w = WindowingAdapter.get_window_for_bamf_window (window);
-      unowned Gdk.Pixbuf? pbuf = null;
-
-      warn_if_fail (w != null);
-
-      if (w == null)
-        return null;
-
-      pbuf = w.get_icon (48, 1);
-      if (w.icon_is_fallback ())
+    public static unowned Gdk.Pixbuf? get_window_icon (Xfw.Window window) {
+      unowned Gdk.Pixbuf? pbuf = window.get_icon (48, 1);
+      if (window.icon_is_fallback ())
         pbuf = null;
 
       return pbuf;
     }
 
-    public static unowned Xfw.Workspace? get_window_workspace (Bamf.Window window) {
-      unowned Xfw.Window? w = WindowingAdapter.get_window_for_bamf_window (window);
-
-      warn_if_fail (w != null);
-
-      if (w == null)
-        return null;
-
-      return w.get_workspace ();
+    public static unowned Xfw.Workspace? get_window_workspace (Xfw.Window window) {
+      return window.get_workspace ();
     }
 
-    public static bool has_maximized_window (Bamf.Application app) {
-      Array<uint32>? xids = app.get_xids ();
-
-      warn_if_fail (xids != null);
-
-      for (var i = 0; xids != null && i < xids.length; i++) {
-        unowned Xfw.Window? window = WindowingAdapter.get_window_for_xid (xids.index (i));
+    public static bool has_maximized_window (Xfw.Application app) {
+      foreach (unowned Xfw.Window window in get_ordered_window_stack (app)) {
         if (window != null && window.is_maximized ())
           return true;
       }
@@ -131,13 +106,8 @@ namespace Plank {
       return false;
     }
 
-    public static bool has_minimized_window (Bamf.Application app) {
-      Array<uint32>? xids = app.get_xids ();
-
-      warn_if_fail (xids != null);
-
-      for (var i = 0; xids != null && i < xids.length; i++) {
-        unowned Xfw.Window? window = WindowingAdapter.get_window_for_xid (xids.index (i));
+    public static bool has_minimized_window (Xfw.Application app) {
+      foreach (unowned Xfw.Window window in get_ordered_window_stack (app)) {
         if (window != null && window.is_minimized ())
           return true;
       }
@@ -145,7 +115,7 @@ namespace Plank {
       return false;
     }
 
-    public static bool has_window_on_workspace (Bamf.Application app, Xfw.Workspace? workspace) {
+    public static bool has_window_on_workspace (Xfw.Application app, Xfw.Workspace? workspace) {
       if (workspace == null)
         return has_window (app);
 
@@ -160,7 +130,7 @@ namespace Plank {
       return false;
     }
 
-    public static int window_on_workspace_count (Bamf.Application app, Xfw.Workspace? workspace) {
+    public static int window_on_workspace_count (Xfw.Application app, Xfw.Workspace? workspace) {
       if (workspace == null)
         return window_count (app);
 
@@ -176,7 +146,7 @@ namespace Plank {
       return count;
     }
 
-    public static bool has_window (Bamf.Application app) {
+    public static bool has_window (Xfw.Application app) {
       foreach (unowned Xfw.Window window in get_ordered_window_stack (app)) {
         if (window != null && !window.is_skip_tasklist ())
           return true;
@@ -185,7 +155,7 @@ namespace Plank {
       return false;
     }
 
-    public static int window_count (Bamf.Application app) {
+    public static int window_count (Xfw.Application app) {
       int count = 0;
 
       foreach (unowned Xfw.Window window in get_ordered_window_stack (app)) {
@@ -196,139 +166,113 @@ namespace Plank {
       return count;
     }
 
-    public static Array<uint32> get_app_xids_on_workspace (Bamf.Application? app) {
-      Array<uint32> xids = new Array<uint32> ();
-      if (app == null)
-        return xids;
-
-      Array<uint32> app_xids = app.get_xids ();
-
-      unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
-      if (active_workspace == null)
-        return app_xids;
-
-      foreach (uint32 xid in app_xids) {
-        unowned Xfw.Window? window = WindowingAdapter.get_window_for_xid (xid);
-        if (window == null)
-          continue;
-
-        if (WindowingAdapter.is_window_visible_on_workspace (window, active_workspace))
-          xids.append_val (xid);
+    public static void update_icon_regions (Xfw.Application app, Gdk.Rectangle rect) {
+      foreach (unowned Xfw.Window window in app.get_windows ()) {
+        if (window != null)
+          WindowingAdapter.set_window_icon_geometry (window, rect);
       }
-
-      return xids;
     }
 
-    public static void update_icon_regions (Bamf.Application app, Gdk.Rectangle rect) {
-      Array<uint32>? xids = app.get_xids ();
-
-      warn_if_fail (xids != null);
-
-      for (var i = 0; xids != null && i < xids.length; i++)
-        WindowingAdapter.set_window_icon_geometry_by_xid (xids.index (i), rect);
+    public static void close_window (Xfw.Window window, uint32 event_time) {
+      WindowingAdapter.close_window (window, event_time);
     }
 
-    public static void close_window (Bamf.Window window, uint32 event_time) {
-      unowned Xfw.Window? xfw_window = WindowingAdapter.get_window_for_bamf_window (window);
-      if (xfw_window != null)
-        WindowingAdapter.close_window (xfw_window, event_time);
-    }
-
-    public static void close_all (Bamf.Application app, uint32 event_time) {
-      Array<uint32>? xids = app.get_xids ();
-
-      warn_if_fail (xids != null);
-
-      for (var i = 0; xids != null && i < xids.length; i++) {
-        unowned Xfw.Window? window = WindowingAdapter.get_window_for_xid (xids.index (i));
+    public static void close_all (Xfw.Application app, uint32 event_time) {
+      foreach (unowned Xfw.Window window in get_ordered_window_stack (app)) {
         if (window != null && !window.is_skip_tasklist ())
           WindowingAdapter.close_window (window, event_time);
       }
     }
 
-    public static void close_all_in_workspace (Bamf.Application app, uint32 event_time) {
-      Array<uint32>? xids = app.get_xids ();
-
-      warn_if_fail (xids != null);
-
+    public static void close_all_in_workspace (Xfw.Application app, uint32 event_time) {
       unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
       if (active_workspace == null)
         return;
 
-      for (var i = 0; xids != null && i < xids.length; i++) {
-        unowned Xfw.Window? window = WindowingAdapter.get_window_for_xid (xids.index (i));
+      foreach (unowned Xfw.Window window in get_ordered_window_stack (app)) {
         if (window != null && !window.is_skip_tasklist () && WindowingAdapter.is_window_visible_on_workspace (window, active_workspace))
           WindowingAdapter.close_window (window, event_time);
       }
     }
 
-    public static void focus_window (Bamf.Window window, uint32 event_time) {
-      unowned Xfw.Window? w = WindowingAdapter.get_window_for_bamf_window (window);
-
-      warn_if_fail (w != null);
-
-      if (w == null)
-        return;
-
-      center_and_focus_window (w, event_time);
+    public static void focus_window (Xfw.Window window, uint32 event_time) {
+      center_and_focus_window (window, event_time);
     }
 
-    static void focus_window_by_xid (uint32 xid, uint32 event_time) {
-      unowned Xfw.Window? w = WindowingAdapter.get_window_for_xid (xid);
-
-      warn_if_fail (w != null);
-
-      if (w == null)
-        return;
-
-      center_and_focus_window (w, event_time);
-    }
-
-    static int find_active_xid_index (Array<uint32>? xids) {
-      var i = 0;
-      for ( ; xids != null && i < xids.length; i++) {
-        unowned Xfw.Window? window = WindowingAdapter.get_window_for_xid (xids.index (i));
+    static int find_active_window_index (GLib.List<unowned Xfw.Window> windows) {
+      int i = 0;
+      for (var iter = windows; iter != null; iter = iter.next) {
+        unowned Xfw.Window? window = iter.data;
         if (window != null && window.is_active ())
-          break;
+          return i;
+        i += 1;
       }
-      return i;
+
+      return -1;
     }
 
-    public static void focus_previous (Bamf.Application app, uint32 event_time, bool focus_workspace) {
-      Array<uint32>? xids = focus_workspace ? get_app_xids_on_workspace (app) : app.get_xids ();
-
-      warn_if_fail (xids != null);
-
-      if (xids == null)
+    public static void focus_previous (Xfw.Application app, uint32 event_time, bool focus_workspace) {
+      var windows = get_ordered_window_stack (app);
+      if (windows.length () == 0)
         return;
 
-      var i = find_active_xid_index (xids);
-      i = i < xids.length ? i - 1 : 0;
+      if (focus_workspace) {
+        unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
+        if (active_workspace != null)
+          windows = filter_windows_on_workspace (windows, active_workspace);
+      }
 
+      int len = (int) windows.length ();
+      if (len == 0)
+        return;
+
+      var i = find_active_window_index (windows);
+      i = i >= 0 ? i - 1 : 0;
       if (i < 0)
-        i = (int) xids.length - 1;
+        i = len - 1;
 
-      focus_window_by_xid (xids.index (i), event_time);
+      unowned Xfw.Window? target = windows.nth_data ((uint) i);
+      if (target != null)
+        center_and_focus_window (target, event_time);
     }
 
-    public static void focus_next (Bamf.Application app, uint32 event_time, bool focus_workspace) {
-      Array<uint32>? xids = focus_workspace ? get_app_xids_on_workspace (app) : app.get_xids ();
-
-      warn_if_fail (xids != null);
-
-      if (xids == null)
+    public static void focus_next (Xfw.Application app, uint32 event_time, bool focus_workspace) {
+      var windows = get_ordered_window_stack (app);
+      if (windows.length () == 0)
         return;
 
-      var i = find_active_xid_index (xids);
-      i = i < xids.length ? i + 1 : 0;
+      if (focus_workspace) {
+        unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
+        if (active_workspace != null)
+          windows = filter_windows_on_workspace (windows, active_workspace);
+      }
 
-      if (i == xids.length)
+      int len = (int) windows.length ();
+      if (len == 0)
+        return;
+
+      var i = find_active_window_index (windows);
+      i = i >= 0 ? i + 1 : 0;
+      if (i >= len)
         i = 0;
 
-      focus_window_by_xid (xids.index (i), event_time);
+      unowned Xfw.Window? target = windows.nth_data ((uint) i);
+      if (target != null)
+        center_and_focus_window (target, event_time);
     }
 
-    public static void minimize (Bamf.Application app) {
+    static GLib.List<unowned Xfw.Window> filter_windows_on_workspace (GLib.List<unowned Xfw.Window> windows, Xfw.Workspace workspace) {
+      var filtered = new GLib.List<unowned Xfw.Window> ();
+      for (var iter = windows; iter != null; iter = iter.next) {
+        unowned Xfw.Window? window = iter.data;
+        if (window != null && WindowingAdapter.is_window_visible_on_workspace (window, workspace))
+          filtered.append (window);
+      }
+
+      return filtered;
+    }
+
+    public static void minimize (Xfw.Application app) {
       unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
       foreach (unowned Xfw.Window window in get_ordered_window_stack (app)) {
         if (!window.is_minimized () && active_workspace != null
@@ -339,7 +283,7 @@ namespace Plank {
       }
     }
 
-    public static void restore (Bamf.Application app, uint32 event_time) {
+    public static void restore (Xfw.Application app, uint32 event_time) {
       var stack = get_ordered_window_stack (app);
       stack.reverse ();
       unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
@@ -352,27 +296,20 @@ namespace Plank {
       }
     }
 
-    public static void maximize (Bamf.Application app) {
+    public static void maximize (Xfw.Application app) {
       foreach (unowned Xfw.Window window in get_ordered_window_stack (app))
         if (!window.is_maximized ())
           WindowingAdapter.set_window_maximized (window, true);
     }
 
-    public static void unmaximize (Bamf.Application app) {
+    public static void unmaximize (Xfw.Application app) {
       foreach (unowned Xfw.Window window in get_ordered_window_stack (app))
         if (window.is_maximized ())
           WindowingAdapter.set_window_maximized (window, false);
     }
 
-    public static GLib.List<unowned Xfw.Window> get_ordered_window_stack (Bamf.Application app) {
+    public static GLib.List<unowned Xfw.Window> get_ordered_window_stack (Xfw.Application app) {
       var windows = new GLib.List<unowned Xfw.Window> ();
-
-      Array<uint32>? xids = app.get_xids ();
-
-      warn_if_fail (xids != null);
-
-      if (xids == null)
-        return windows;
 
       unowned GLib.List<Xfw.Window>? stack = WindowingAdapter.get_windows_stacked ();
       for (var iter = stack; iter != null; iter = iter.next) {
@@ -380,19 +317,23 @@ namespace Plank {
         if (window == null)
           continue;
 
-        uint32 window_xid = (uint32) window.x11_get_xid ();
-        for (var i = 0; i < xids.length; i++) {
-          if (xids.index (i) == window_xid) {
-            windows.append (window);
-            break;
-          }
-        }
+        if (WindowingAdapter.application_owns_window (app, window))
+          windows.append (window);
+      }
+
+      if (windows.length () > 0)
+        return windows;
+
+      for (var iter = app.get_windows (); iter != null; iter = iter.next) {
+        unowned Xfw.Window? window = iter.data;
+        if (window != null)
+          windows.append (window);
       }
 
       return windows;
     }
 
-    public static void smart_focus (Bamf.Application app, uint32 event_time) {
+    public static void smart_focus (Xfw.Application app, uint32 event_time) {
       var windows = get_ordered_window_stack (app);
 
       var not_in_viewport = true;

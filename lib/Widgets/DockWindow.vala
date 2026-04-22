@@ -539,8 +539,12 @@ namespace Plank {
         if (appitem == null || !appitem.is_running ())
           continue;
 
+        unowned Xfw.Application? app = appitem.App;
+        if (app == null)
+          continue;
+
         var region = controller.position_manager.get_icon_geometry (appitem, use_hidden_region);
-        WindowControl.update_icon_regions (appitem.App, region);
+        WindowControl.update_icon_regions (app, region);
       }
     }
 
@@ -557,7 +561,9 @@ namespace Plank {
 
       var use_hidden_region = (menu_is_visible () || controller.hide_manager.Hidden);
       var region = controller.position_manager.get_icon_geometry (appitem, use_hidden_region);
-      WindowControl.update_icon_regions (appitem.App, region);
+      unowned Xfw.Application? app = appitem.App;
+      if (app != null)
+        WindowControl.update_icon_regions (app, region);
     }
 
     /**

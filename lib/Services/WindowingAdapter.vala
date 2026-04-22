@@ -118,8 +118,35 @@ namespace Plank {
       return null;
     }
 
-    public static unowned Xfw.Window? get_window_for_bamf_window (Bamf.Window window) {
-      return get_window_for_xid (window.get_xid ());
+    public static bool application_owns_window (Xfw.Application app, Xfw.Window window) {
+      if (app.get_instance (window) != null)
+        return true;
+
+      // Fallback for backends where instance mapping can be missing (e.g. some Chrome windows):
+      // treat the window as belonging to the owning Xfw.Application if it is present in app windows.
+      for (var iter = app.get_windows (); iter != null; iter = iter.next) {
+        unowned Xfw.Window? app_window = iter.data;
+        if (app_window == window)
+          return true;
+      }
+
+      return false;
+    }
+
+    public static uint32 window_pid_for_application (Xfw.Application app, Xfw.Window window) {
+      unowned Xfw.ApplicationInstance? instance = app.get_instance (window);
+      if (instance != null)
+        return (uint32) instance.get_pid ();
+
+      // Fallback when no instance is available for this window:
+      // collapse to one logical instance for the application.
+      for (var iter = app.get_instances (); iter != null; iter = iter.next) {
+        unowned Xfw.ApplicationInstance? app_instance = iter.data;
+        if (app_instance != null)
+          return (uint32) app_instance.get_pid ();
+      }
+
+      return 0U;
     }
 
     public static unowned Xfw.Seat? get_default_seat () {
@@ -171,6 +198,10 @@ namespace Plank {
       if (window == null)
         return;
 
+      set_window_icon_geometry (window, rect);
+    }
+
+    public static void set_window_icon_geometry (Xfw.Window window, Gdk.Rectangle rect) {
       unowned Gdk.Window? root = Gdk.get_default_root_window ();
       if (root == null)
         return;

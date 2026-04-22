@@ -80,7 +80,7 @@ namespace Plank {
      */
     RUNNING_CHANGED,
     /**
-    * External - Not sent by a Bamf signal.
+    * External - Not sent by windowing backend signals.
     */
     EXTERNAL,
   }

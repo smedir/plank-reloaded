@@ -467,18 +467,14 @@ namespace Plank {
           if (!WindowingAdapter.is_window_visible_on_workspace (w, active_workspace))
             continue;
           unowned Xfw.Application app = w.get_application ();
-          uint32 pid = 0;
-          foreach (unowned Xfw.ApplicationInstance instance in app.get_instances ()) {
-            pid = (uint32) instance.get_pid ();
-            break;
-          }
+          uint32 pid = WindowingAdapter.window_pid_for_application (app, w);
           if (pid == plank_pid)
             continue;
 
           if (window_geometry (w).intersect (dock_rect, null)) {
             intersect = true;
 
-            if (app != active_application)
+            if (!WindowingAdapter.application_owns_window (active_application, w))
               continue;
 
             active_intersect = true;
