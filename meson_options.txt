@@ -55,3 +55,10 @@ option(
   value: false,
   description: 'Build in production release mode'
 )
+
+option(
+  'libxfw_build_dir',
+  type: 'string',
+  value: '',
+  description: 'Path to libxfce4windowing build directory (expects meson-uninstalled and generated VAPI)',
+)

@@ -46,6 +46,7 @@ plank_lib_sources = [
   'Services/Settings.vala',
   'Services/System.vala',
   'Services/Unity.vala',
+  'Services/WindowingAdapter.vala',
   'Services/Worker.vala',
   'Widgets/CompositedWindow.vala',
   'Widgets/DockWindow.vala',
@@ -82,7 +83,7 @@ plank_resources = gnome.compile_resources(
 plank_internal_lib = static_library(
   'plank-internal',
   plank_internal_lib_sources,
-  dependencies: [plank_base_dep, wnck_x11_dep],
+  dependencies: [plank_base_dep],
   install: false,
   c_args: '-fvisibility=internal',
   vala_args: [
@@ -118,7 +119,6 @@ plank_lib = shared_library(
     plank_internal_dep,
     plank_base_dep,
     gmodule_dep,
-    wnck_x11_dep,
     posix_dep,
     m_dep,
     xinput_dep,

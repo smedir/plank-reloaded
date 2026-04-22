@@ -61,7 +61,7 @@ namespace Plank {
       }
 
       if (current_workspace_only (provider)) {
-        unowned Wnck.Workspace? active_workspace = Wnck.Screen.get_default ().get_active_workspace ();
+        unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
         window_count = WindowControl.window_on_workspace_count (app, active_workspace);
       } else {
         window_count = WindowControl.window_count (app);

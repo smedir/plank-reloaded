@@ -40,7 +40,6 @@
         pkgs.gtk3
         pkgs.gnome-menus
         pkgs.libgee
-        pkgs.libwnck
         pkgs.pango
         pkgs.desktop-file-utils
       ];

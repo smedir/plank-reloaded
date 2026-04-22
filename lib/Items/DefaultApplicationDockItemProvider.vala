@@ -21,10 +21,12 @@ namespace Plank {
   /**
    * The default container and controller class for managing application dock items on a dock.
    */
-  public class DefaultApplicationDockItemProvider : ApplicationDockItemProvider {
-    public DockPreferences Prefs { get; construct; }
+    public class DefaultApplicationDockItemProvider : ApplicationDockItemProvider {
+      public DockPreferences Prefs { get; construct; }
 
-    bool current_workspace_only;
+      bool current_workspace_only;
+      Xfw.WorkspaceManager? workspace_manager = null;
+      GLib.List<unowned Xfw.WorkspaceGroup> connected_workspace_groups = new GLib.List<unowned Xfw.WorkspaceGroup> ();
 
     /**
      * Creates the default container for dock items.
@@ -44,7 +46,7 @@ namespace Plank {
       current_workspace_only = Prefs.CurrentWorkspaceOnly;
 
       if (current_workspace_only)
-        connect_wnck ();
+        connect_windowing ();
     }
 
     ~DefaultApplicationDockItemProvider () {
@@ -52,7 +54,7 @@ namespace Plank {
       Prefs.notify["PinnedOnly"].disconnect (handle_pinned_only_changed);
 
       if (current_workspace_only)
-        disconnect_wnck ();
+        disconnect_windowing ();
     }
 
     public void trigger_update_visible_elements (bool update_indicator) {
@@ -63,7 +65,7 @@ namespace Plank {
       Logger.verbose ("DefaultDockItemProvider.update_visible_items ()");
 
       if (Prefs.CurrentWorkspaceOnly) {
-        unowned Wnck.Workspace? active_workspace = Wnck.Screen.get_default ().get_active_workspace ();
+        unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
         foreach (var item in internal_elements) {
           unowned TransientDockItem? transient = (item as TransientDockItem);
 
@@ -150,50 +152,93 @@ namespace Plank {
         remove (item);
     }
 
-    void connect_wnck () {
-      unowned Wnck.Screen screen = Wnck.Screen.get_default ();
+    void connect_windowing () {
+      unowned Xfw.Screen screen = WindowingAdapter.get_screen ();
 
       screen.active_window_changed.connect_after (handle_window_changed);
-      screen.active_workspace_changed.connect_after (handle_workspace_changed);
-      screen.viewports_changed.connect_after (handle_viewports_changed);
       screen.window_closed.connect_after (handle_window_closed);
+
+      workspace_manager = screen.get_workspace_manager ();
+      if (workspace_manager != null) {
+        workspace_manager.workspace_group_created.connect_after (handle_workspace_group_changed);
+        workspace_manager.workspace_group_destroyed.connect_after (handle_workspace_group_changed);
+      }
+      connect_workspace_group_signals ();
     }
 
-    void disconnect_wnck () {
-      unowned Wnck.Screen screen = Wnck.Screen.get_default ();
+    void disconnect_windowing () {
+      unowned Xfw.Screen screen = WindowingAdapter.get_screen ();
 
       screen.active_window_changed.disconnect (handle_window_changed);
-      screen.active_workspace_changed.disconnect (handle_workspace_changed);
-      screen.viewports_changed.disconnect (handle_viewports_changed);
       screen.window_closed.disconnect (handle_window_closed);
+
+      disconnect_workspace_group_signals ();
+      if (workspace_manager != null) {
+        workspace_manager.workspace_group_created.disconnect (handle_workspace_group_changed);
+        workspace_manager.workspace_group_destroyed.disconnect (handle_workspace_group_changed);
+      }
     }
 
     [CCode (instance_pos = -1)]
-    void handle_window_changed (Wnck.Screen screen, Wnck.Window? previous) {
+    void handle_window_changed (Xfw.Window previous) {
       update_visible_elements ();
     }
 
     [CCode (instance_pos = -1)]
-    void handle_window_closed (Wnck.Screen screen, Wnck.Window? window) {
+    void handle_window_closed (Xfw.Window window) {
       update_visible_elements ();
     }
 
     [CCode (instance_pos = -1)]
-    void handle_workspace_changed (Wnck.Screen screen, Wnck.Workspace? previous) {
-      unowned Wnck.Workspace? active_workspace = screen.get_active_workspace ();
-      if (active_workspace != null && active_workspace.is_virtual ())
+    void handle_workspace_changed (Xfw.Workspace? previous) {
+      unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
+      if (active_workspace != null && WindowingAdapter.is_virtual_workspace (active_workspace))
         return;
 
       update_visible_elements ();
     }
 
     [CCode (instance_pos = -1)]
-    void handle_viewports_changed (Wnck.Screen screen) {
-      unowned Wnck.Workspace? active_workspace = screen.get_active_workspace ();
-      if (active_workspace != null && !active_workspace.is_virtual ())
+    void handle_viewports_changed () {
+      unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
+      if (active_workspace != null && !WindowingAdapter.is_virtual_workspace (active_workspace))
         return;
 
       update_visible_elements ();
+    }
+
+    [CCode (instance_pos = -1)]
+    void handle_workspace_group_changed (Xfw.WorkspaceGroup group) {
+      connect_workspace_group_signals ();
+      update_visible_elements ();
+    }
+
+    void connect_workspace_group_signals () {
+      disconnect_workspace_group_signals ();
+      if (workspace_manager == null)
+        return;
+
+      for (var iter = workspace_manager.list_workspace_groups (); iter != null; iter = iter.next) {
+        unowned Xfw.WorkspaceGroup? group = iter.data;
+        if (group == null)
+          continue;
+
+        group.active_workspace_changed.connect_after (handle_workspace_changed);
+        group.viewports_changed.connect_after (handle_viewports_changed);
+        connected_workspace_groups.append (group);
+      }
+    }
+
+    void disconnect_workspace_group_signals () {
+      foreach (unowned Xfw.WorkspaceGroup group in connected_workspace_groups) {
+        if (group == null)
+          continue;
+
+        group.active_workspace_changed.disconnect (handle_workspace_changed);
+        group.viewports_changed.disconnect (handle_viewports_changed);
+      }
+
+      connected_workspace_groups = new GLib.List<unowned Xfw.WorkspaceGroup> ();
     }
 
     void handle_setting_changed () {
@@ -203,9 +248,9 @@ namespace Plank {
       current_workspace_only = Prefs.CurrentWorkspaceOnly;
 
       if (current_workspace_only)
-        connect_wnck ();
+        connect_windowing ();
       else
-        disconnect_wnck ();
+        disconnect_windowing ();
 
       update_visible_elements ();
     }

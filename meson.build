@@ -136,6 +136,52 @@ add_project_arguments(
   ],
   language: 'vala',
 )
+
+libxfw_pkg = 'libxfce4windowing-0'
+libxfw_build_dir = get_option('libxfw_build_dir').strip()
+if libxfw_build_dir != ''
+  pkg_config = find_program('pkg-config', required: true)
+  libxfw_pkg_env = environment()
+  libxfw_pkg_env.set('PKG_CONFIG_PATH', join_paths(libxfw_build_dir, 'meson-uninstalled'))
+
+  libxfw_cflags = run_command(
+    pkg_config,
+    '--cflags',
+    '@0@-uninstalled'.format(libxfw_pkg),
+    env: libxfw_pkg_env,
+    check: true,
+  ).stdout().strip().split()
+
+  libxfw_link_flags = run_command(
+    pkg_config,
+    '--libs',
+    '@0@-uninstalled'.format(libxfw_pkg),
+    env: libxfw_pkg_env,
+    check: true,
+  ).stdout().strip().split()
+
+  libxfw_dep = declare_dependency(
+    compile_args: libxfw_cflags,
+    link_args: libxfw_link_flags,
+  )
+
+  add_project_arguments(
+    [
+      '--vapidir=' + join_paths(libxfw_build_dir, 'libxfce4windowing'),
+      '--pkg', libxfw_pkg,
+    ],
+    language: 'vala',
+  )
+else
+  libxfw_dep = dependency(libxfw_pkg, required: true)
+  add_project_arguments(
+    [
+      '--pkg', libxfw_pkg,
+    ],
+    language: 'vala',
+  )
+endif
+
 add_project_arguments(
   [
     '-Wno-discarded-qualifiers',
@@ -175,12 +221,11 @@ dependency('gdk-pixbuf-2.0', version: '>= @0@'.format(gdk_pixbuf_version_require
 gee_dep = dependency('gee-0.8')
 bamf_dep = dependency('libbamf3', version: '>= @0@'.format(bamf_version_required))
 dependency('cairo', version: '>= @0@'.format(cairo_version_required))
-wnck_x11_dep = [dependency('libwnck-3.0'), dependency('x11')]
 gnomemenu_dep = dependency('libgnome-menu-3.0')
 posix_dep = vala.find_library('posix')
 m_dep = cc.find_library('m', required: false)
 
-plank_base_dep = [gio_dep, gee_dep, gtk_dep, bamf_dep]
+plank_base_dep = [gio_dep, gee_dep, gtk_dep, bamf_dep, libxfw_dep]
 
 # Support dynamic quicklists provided with dbusmenu
 enable_dbusmenu = get_option('enable-dbusmenu')

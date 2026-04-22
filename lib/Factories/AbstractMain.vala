@@ -246,7 +246,7 @@ namespace Plank {
       message ("GTK+ version: %u.%u.%u (%i.%i.%i)",
                Gtk.get_major_version (), Gtk.get_minor_version (), Gtk.get_micro_version (),
                Gtk.MAJOR_VERSION, Gtk.MINOR_VERSION, Gtk.MICRO_VERSION);
-      message ("Wnck version: %d.%d.%d", Wnck.Version.MAJOR_VERSION, Wnck.Version.MINOR_VERSION, Wnck.Version.MICRO_VERSION);
+      message ("Xfw version: %d.%d.%d", Xfw.MAJOR_VERSION, Xfw.MINOR_VERSION, Xfw.MICRO_VERSION);
       message ("Cairo version: %s", Cairo.version_string ());
       message ("Pango version: %s", Pango.version_string ());
       message ("+ Cairo/Gtk+ HiDPI support enabled");

@@ -25,7 +25,7 @@ tests_bin = executable(
   'tests',
   tests_bin_sources,
   'test-config.vapi',
-  dependencies: [plank_dep, plank_internal_dep, plank_base_dep, wnck_x11_dep],
+  dependencies: [plank_dep, plank_internal_dep, plank_base_dep],
   c_args: [
     '-DTEST_DATA_DIR="@0@/tests/data"'.format(meson.project_source_root()),
     '-DTEST_HOME_DIR="@0@"'.format(test_home),

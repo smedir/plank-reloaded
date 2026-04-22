@@ -103,6 +103,8 @@ namespace Plank {
     string? last_window_name = null;
     ulong last_window_xid = 0;
     int last_window_workspace_id = -1;
+    Xfw.WorkspaceManager? workspace_manager = null;
+    GLib.List<unowned Xfw.WorkspaceGroup> connected_workspace_groups = new GLib.List<unowned Xfw.WorkspaceGroup> ();
 
 #if HAVE_BARRIERS
     XFixes.PointerBarrier barrier = 0;
@@ -134,7 +136,7 @@ namespace Plank {
     requires (controller.window != null)
     {
       unowned DockWindow window = controller.window;
-      unowned Wnck.Screen wnck_screen = Wnck.Screen.get_default ();
+      unowned Xfw.Screen screen = WindowingAdapter.get_screen ();
 
 #if HAVE_BARRIERS
       initialize_barriers_support ();
@@ -143,28 +145,39 @@ namespace Plank {
       window.enter_notify_event.connect (handle_enter_notify_event);
       window.leave_notify_event.connect (handle_leave_notify_event);
 
-      wnck_screen.window_opened.connect_after (schedule_update);
-      wnck_screen.window_closed.connect_after (schedule_update);
-      wnck_screen.active_window_changed.connect_after (handle_active_window_changed);
-      wnck_screen.active_workspace_changed.connect_after (handle_workspace_changed);
+      screen.window_opened.connect_after (handle_window_opened);
+      screen.window_closed.connect_after (handle_window_closed);
+      screen.active_window_changed.connect_after (handle_active_window_changed);
 
-      setup_active_window (wnck_screen);
+      workspace_manager = screen.get_workspace_manager ();
+      if (workspace_manager != null) {
+        workspace_manager.workspace_group_created.connect_after (handle_workspace_group_changed);
+        workspace_manager.workspace_group_destroyed.connect_after (handle_workspace_group_changed);
+      }
+      connect_workspace_group_signals ();
+
+      setup_active_window (screen);
     }
 
     ~HideManager () {
       unowned DockWindow window = controller.window;
       unowned DragManager drag_manager = controller.drag_manager;
-      unowned Wnck.Screen wnck_screen = Wnck.Screen.get_default ();
+      unowned Xfw.Screen screen = WindowingAdapter.get_screen ();
 
       controller.prefs.notify.disconnect (prefs_changed);
 
       window.enter_notify_event.disconnect (handle_enter_notify_event);
       window.leave_notify_event.disconnect (handle_leave_notify_event);
 
-      wnck_screen.window_opened.disconnect (schedule_update);
-      wnck_screen.window_closed.disconnect (schedule_update);
-      wnck_screen.active_window_changed.disconnect (handle_active_window_changed);
-      wnck_screen.active_workspace_changed.disconnect (handle_workspace_changed);
+      screen.window_opened.disconnect (handle_window_opened);
+      screen.window_closed.disconnect (handle_window_closed);
+      screen.active_window_changed.disconnect (handle_active_window_changed);
+
+      disconnect_workspace_group_signals ();
+      if (workspace_manager != null) {
+        workspace_manager.workspace_group_created.disconnect (handle_workspace_group_changed);
+        workspace_manager.workspace_group_destroyed.disconnect (handle_workspace_group_changed);
+      }
 
       stop_timers ();
 
@@ -438,29 +451,34 @@ namespace Plank {
       var new_active_window_intersect = false;
       var active_maximized_intersect = false;
       var ignore_update = false;
-      unowned Wnck.Screen screen = Wnck.Screen.get_default ();
-      unowned Wnck.Window? active_window = screen.get_active_window ();
-      unowned Wnck.Workspace? active_workspace = screen.get_active_workspace ();
+      unowned Xfw.Screen screen = WindowingAdapter.get_screen ();
+      unowned Xfw.Window? active_window = screen.get_active_window ();
+      unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
 
       if (active_window != null && active_workspace != null) {
-        var active_pid = active_window.get_pid ();
+        unowned Xfw.Application active_application = active_window.get_application ();
         foreach (var w in screen.get_windows ()) {
           if (w.is_minimized ())
             continue;
           var type = w.get_window_type ();
-          if (type == Wnck.WindowType.DESKTOP || type == Wnck.WindowType.DOCK
-              || type == Wnck.WindowType.MENU || type == Wnck.WindowType.SPLASHSCREEN)
+          if (type == Xfw.WindowType.DESKTOP || type == Xfw.WindowType.DOCK
+              || type == Xfw.WindowType.MENU || type == Xfw.WindowType.SPLASHSCREEN)
             continue;
-          if (!w.is_visible_on_workspace (active_workspace))
+          if (!WindowingAdapter.is_window_visible_on_workspace (w, active_workspace))
             continue;
-          var pid = w.get_pid ();
+          unowned Xfw.Application app = w.get_application ();
+          uint32 pid = 0;
+          foreach (unowned Xfw.ApplicationInstance instance in app.get_instances ()) {
+            pid = (uint32) instance.get_pid ();
+            break;
+          }
           if (pid == plank_pid)
             continue;
 
           if (window_geometry (w).intersect (dock_rect, null)) {
             intersect = true;
 
-            if (pid != active_pid)
+            if (app != active_application)
               continue;
 
             active_intersect = true;
@@ -468,9 +486,9 @@ namespace Plank {
             new_active_window_intersect = new_active_window_intersect || (active_window == w);
 
             active_maximized_intersect = active_maximized_intersect || (active_window == w
-                                                                        && (w.is_maximized () || w.is_maximized_vertically () || w.is_maximized_horizontally ()));
+                                                                        && w.is_maximized ());
 
-            dialog_intersect = dialog_intersect || type == Wnck.WindowType.DIALOG;
+            dialog_intersect = dialog_intersect || type == Xfw.WindowType.DIALOG;
 
             if (active_maximized_intersect && dialog_intersect)
               break;
@@ -478,14 +496,14 @@ namespace Plank {
         }
 
         last_window_name = active_window.get_name ();
-        last_window_xid = active_window.get_xid ();
+        last_window_xid = (ulong) active_window.x11_get_xid ();
         last_window_workspace_id = active_workspace.get_number ();
       } else {
         // Hack to prevent dock from showing up on Steam menu clicks.
         if (last_window_name == "Steam") {
-          unowned Wnck.Window? existing_window = Wnck.Window.get (last_window_xid);
+          unowned Xfw.Window? existing_window = WindowingAdapter.get_window_for_xid ((uint32) last_window_xid);
 
-          if (existing_window != null && last_window_workspace_id == active_workspace.get_number ()) {
+          if (existing_window != null && active_workspace != null && last_window_workspace_id == active_workspace.get_number ()) {
             ignore_update = true;
           } else {
             last_window_name = null;
@@ -521,21 +539,69 @@ namespace Plank {
     }
 
     [CCode (instance_pos = -1)]
-    void handle_workspace_changed (Wnck.Screen screen, Wnck.Workspace? previous) {
+    void handle_workspace_changed (Xfw.Workspace? previous) {
       schedule_update ();
     }
 
     [CCode (instance_pos = -1)]
-    void handle_active_window_changed (Wnck.Screen screen, Wnck.Window? previous) {
-      if (previous != null) {
-        previous.geometry_changed.disconnect (handle_geometry_changed);
-        previous.state_changed.disconnect (handle_state_changed);
-      }
+    void handle_active_window_changed (Xfw.Window previous) {
+      previous.geometry_changed.disconnect (handle_geometry_changed);
+      previous.state_changed.disconnect (handle_state_changed);
 
-      setup_active_window (screen);
+      setup_active_window (WindowingAdapter.get_screen ());
     }
 
-    void setup_active_window (Wnck.Screen screen) {
+    [CCode (instance_pos = -1)]
+    void handle_window_opened (Xfw.Window window) {
+      schedule_update ();
+    }
+
+    [CCode (instance_pos = -1)]
+    void handle_window_closed (Xfw.Window window) {
+      schedule_update ();
+    }
+
+    [CCode (instance_pos = -1)]
+    void handle_workspace_group_changed (Xfw.WorkspaceGroup group) {
+      connect_workspace_group_signals ();
+      schedule_update ();
+    }
+
+    void connect_workspace_group_signals () {
+      disconnect_workspace_group_signals ();
+
+      if (workspace_manager == null)
+        return;
+
+      for (var iter = workspace_manager.list_workspace_groups (); iter != null; iter = iter.next) {
+        unowned Xfw.WorkspaceGroup? group = iter.data;
+        if (group == null)
+          continue;
+
+        group.active_workspace_changed.connect_after (handle_workspace_changed);
+        group.viewports_changed.connect_after (handle_viewports_changed);
+        connected_workspace_groups.append (group);
+      }
+    }
+
+    void disconnect_workspace_group_signals () {
+      foreach (unowned Xfw.WorkspaceGroup group in connected_workspace_groups) {
+        if (group == null)
+          continue;
+
+        group.active_workspace_changed.disconnect (handle_workspace_changed);
+        group.viewports_changed.disconnect (handle_viewports_changed);
+      }
+
+      connected_workspace_groups = new GLib.List<unowned Xfw.WorkspaceGroup> ();
+    }
+
+    [CCode (instance_pos = -1)]
+    void handle_viewports_changed () {
+      schedule_update ();
+    }
+
+    void setup_active_window (Xfw.Screen screen) {
       var active_window = screen.get_active_window ();
 
       if (active_window != null) {
@@ -548,15 +614,15 @@ namespace Plank {
     }
 
     [CCode (instance_pos = -1)]
-    void handle_state_changed (Wnck.Window window, Wnck.WindowState changed_mask, Wnck.WindowState new_state) {
-      if ((changed_mask & Wnck.WindowState.MINIMIZED) == 0)
+    void handle_state_changed (Xfw.Window window, Xfw.WindowState changed_mask, Xfw.WindowState new_state) {
+      if ((changed_mask & Xfw.WindowState.MINIMIZED) == 0)
         return;
 
       schedule_update ();
     }
 
     [CCode (instance_pos = -1)]
-    void handle_geometry_changed (Wnck.Window window) {
+    void handle_geometry_changed (Xfw.Window window) {
       var geo = window_geometry (window);
       if (geo == last_window_rect)
         return;
@@ -573,10 +639,16 @@ namespace Plank {
       });
     }
 
-    static Gdk.Rectangle window_geometry (Wnck.Window window) {
-      Gdk.Rectangle win_rect = {};
-      window.get_geometry (out win_rect.x, out win_rect.y, out win_rect.width, out win_rect.height);
-      return win_rect;
+    static Gdk.Rectangle window_geometry (Xfw.Window window) {
+      Gdk.Rectangle rect = {};
+      unowned Gdk.Rectangle? geo = window.get_geometry ();
+      if (geo != null) {
+        rect.x = geo.x;
+        rect.y = geo.y;
+        rect.width = geo.width;
+        rect.height = geo.height;
+      }
+      return rect;
     }
 
     void stop_timers () {
