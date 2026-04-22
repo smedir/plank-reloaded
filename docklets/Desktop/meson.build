@@ -13,7 +13,7 @@ shared_module(
   'docklet-desktop',
   docklet_desktop_sources,
   docklet_desktop_resources,
-  dependencies: [plank_dep, plank_base_dep, wnck_x11_dep],
+  dependencies: [plank_dep, plank_base_dep],
   install: true,
   install_dir: docklets_dir,
 )

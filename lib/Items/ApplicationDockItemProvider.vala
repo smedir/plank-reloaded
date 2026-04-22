@@ -70,9 +70,14 @@ namespace Plank {
       }
     }
 
-    protected unowned ApplicationDockItem ? item_for_application (Xfw.Application app) {
+    protected unowned ApplicationDockItem ? item_for_application (Xfw.Application? app) {
+      if (app == null)
+        return null;
+
       var app_class_id = app.get_class_id ();
-      var app_desktop_file = "application://%s.desktop".printf (app_class_id);
+      var app_desktop_uri = "application://%s.desktop".printf (app_class_id);
+      string? app_launcher_uri = ApplicationDockItem.launcher_uri_for_application (app);
+      string app_desktop_basename = "%s.desktop".printf (app_class_id);
 
       foreach (var item in internal_elements) {
         unowned ApplicationDockItem? appitem = (item as ApplicationDockItem);
@@ -84,7 +89,20 @@ namespace Plank {
           return appitem;
 
         unowned string launcher = appitem.Launcher;
-        if (launcher != "" && app_desktop_file != null && launcher == app_desktop_file)
+        if (launcher == "")
+          continue;
+
+        if (launcher == app_desktop_uri || (app_launcher_uri != null && launcher == app_launcher_uri))
+          return appitem;
+
+        string launcher_path;
+        try {
+          launcher_path = Filename.from_uri (launcher);
+        } catch (ConvertError e) {
+          continue;
+        }
+
+        if (Path.get_basename (launcher_path) == app_desktop_basename)
           return appitem;
       }
 

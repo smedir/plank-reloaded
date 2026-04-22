@@ -15,8 +15,13 @@ plank_gschema = configure_file(
   install_dir: join_paths(data_dir, 'glib-2.0', 'schemas'),
 )
 
-plank_gschema_compile = gnome.compile_schemas(
-  depend_files: plank_gschema,
+glib_compile_schemas = find_program('glib-compile-schemas', required: true)
+plank_gschema_compile = custom_target(
+  'plank-gschema-compile',
+  input: plank_gschema,
+  output: 'gschemas.compiled',
+  command: [glib_compile_schemas, meson.current_build_dir()],
+  build_by_default: true,
 )
 
 i18n.merge_file(

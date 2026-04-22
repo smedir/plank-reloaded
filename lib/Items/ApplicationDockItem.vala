@@ -273,7 +273,9 @@ namespace Plank {
       if (App == null)
         return;
 
-      foreach (unowned Xfw.Window window in App.get_windows ()) {
+      unowned GLib.List<Xfw.Window>? windows = App.get_windows ();
+      for (unowned GLib.List<Xfw.Window>? iter = windows; iter != null; iter = iter.next) {
+        unowned Xfw.Window? window = iter.data;
         if (window != null)
           connect_tracked_window (window);
       }
@@ -295,33 +297,37 @@ namespace Plank {
     }
 
     void disconnect_all_tracked_windows () {
-      foreach (unowned Xfw.Window window in tracked_windows)
+      foreach (Xfw.Window window in tracked_windows)
         disconnect_tracked_window (window);
       tracked_windows.clear ();
     }
 
     bool has_active_window () {
-      foreach (unowned Xfw.Window window in tracked_windows)
+      foreach (Xfw.Window window in tracked_windows)
         if (window != null && window.is_active ())
           return true;
       return false;
     }
 
     bool has_urgent_window () {
-      foreach (unowned Xfw.Window window in tracked_windows)
+      foreach (Xfw.Window window in tracked_windows)
         if (window != null && window.is_urgent ())
           return true;
       return false;
     }
 
-    internal static string? launcher_uri_for_application (Xfw.Application app) {
+    internal static string? launcher_uri_for_application (Xfw.Application? app) {
+      if (app == null)
+        return null;
+
       unowned string class_id = app.get_class_id ();
       if (class_id == null || class_id == "")
         return null;
 
-      var launcher_uri = "application://%s.desktop".printf (class_id);
-      if (ApplicationDockItemProvider.desktop_file_for_application_uri (launcher_uri) != null)
-        return launcher_uri;
+      var app_uri = "application://%s.desktop".printf (class_id);
+      File? desktop_file = ApplicationDockItemProvider.desktop_file_for_application_uri (app_uri);
+      if (desktop_file != null)
+        return desktop_file.get_uri ();
 
       return null;
     }
@@ -490,7 +496,7 @@ namespace Plank {
     public override Gee.ArrayList<Gtk.MenuItem> get_menu_items () {
       var items = new Gee.ArrayList<Gtk.MenuItem> ();
 
-      GLib.List<Xfw.Window>? windows = null;
+      unowned GLib.List<Xfw.Window>? windows = null;
       if (App != null)
         windows = App.get_windows ();
       unowned Xfw.Application? app = App;
@@ -552,7 +558,7 @@ namespace Plank {
         }
       }
 
-      if (is_running () && window_count > 1) {
+      if (is_running () && window_count > 1 && windows != null) {
         if (items.size > 0)
           items.add (new Gtk.SeparatorMenuItem ());
 
@@ -859,17 +865,30 @@ namespace Plank {
     void unity_update_application_uri () {
       unity_application_uri = null;
 
-      unowned string? desktop_file = Launcher;
+      string? desktop_file = Launcher;
       if (App != null)
         desktop_file = launcher_uri_for_application (App);
       if (desktop_file == null || desktop_file == "")
         return;
 
-      var p = desktop_file.split ("/");
-      if (p.length == 0)
+      string basename;
+      if (desktop_file.has_prefix ("application://")) {
+        basename = desktop_file.replace ("application://", "");
+      } else {
+        string launcher_path;
+        try {
+          launcher_path = Filename.from_uri (desktop_file);
+        } catch (ConvertError e) {
+          warning ("%s: %s", desktop_file, e.message);
+          return;
+        }
+        basename = Path.get_basename (launcher_path);
+      }
+
+      if (basename == null || basename == "")
         return;
 
-      unity_application_uri = "application://%s".printf (p[p.length - 1]);
+      unity_application_uri = "application://%s".printf (basename);
     }
 
     /**

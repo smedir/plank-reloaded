@@ -23,7 +23,7 @@ namespace Docky {
     private const string ICON_RESOURCE = "resource://" + G_RESOURCE_PATH + "/icons/show-desktop.svg";
     private const string ICON_PATH = ICON_NAME + ";;" + ICON_RESOURCE;
 
-    private unowned Wnck.Screen? screen;
+    private unowned Xfw.Screen? screen;
 
     public DesktopDockItem.with_dockitem_file(GLib.File file)
     {
@@ -33,7 +33,7 @@ namespace Docky {
     construct
     {
       initialize_item();
-      initialize_wnck();
+      initialize_windowing();
     }
 
     ~DesktopDockItem() {
@@ -45,8 +45,9 @@ namespace Docky {
       Text = _("Show Desktop");
     }
 
-    private void initialize_wnck() {
-      screen = Wnck.Screen.get_default();
+    private void initialize_windowing() {
+      WindowingAdapter.initialize ();
+      screen = WindowingAdapter.get_screen ();
     }
 
     protected override AnimationType on_clicked(PopupButton button,
@@ -61,7 +62,7 @@ namespace Docky {
 
     private void toggle_desktop() {
       if (screen != null) {
-        screen.toggle_showing_desktop(!screen.get_showing_desktop());
+        screen.set_show_desktop (!screen.get_show_desktop ());
       }
     }
   }

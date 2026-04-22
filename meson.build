@@ -191,7 +191,6 @@ add_project_arguments(
 
     '-DGETTEXT_PACKAGE="@0@"'.format(meson.project_name()),
     '-DGMENU_I_KNOW_THIS_IS_UNSTABLE',
-    '-DWNCK_I_KNOW_THIS_IS_UNSTABLE',
 
     '-DGLIB_VERSION_MIN_REQUIRED=GLIB_VERSION_2_48',
     '-DGLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_2_48',
@@ -218,12 +217,13 @@ gtk_dep = [
 ]
 dependency('gdk-pixbuf-2.0', version: '>= @0@'.format(gdk_pixbuf_version_required))
 gee_dep = dependency('gee-0.8')
+x11_dep = dependency('x11')
 dependency('cairo', version: '>= @0@'.format(cairo_version_required))
 gnomemenu_dep = dependency('libgnome-menu-3.0')
 posix_dep = vala.find_library('posix')
 m_dep = cc.find_library('m', required: false)
 
-plank_base_dep = [gio_dep, gee_dep, gtk_dep, libxfw_dep]
+plank_base_dep = [gio_dep, gee_dep, gtk_dep, libxfw_dep, x11_dep]
 
 # Support dynamic quicklists provided with dbusmenu
 enable_dbusmenu = get_option('enable-dbusmenu')
@@ -304,6 +304,9 @@ subdir('docs')
 run_env = environment()
 run_env.set('GSETTINGS_SCHEMA_DIR', meson.current_build_dir() / 'data')
 run_env.set('PLANK_DOCKLET_DIRS', meson.current_build_dir() / 'docklets')
+if libxfw_build_dir != ''
+  run_env.set('LD_LIBRARY_PATH', join_paths(libxfw_build_dir, 'libxfce4windowing'))
+endif
 
 run_target(
   'run',

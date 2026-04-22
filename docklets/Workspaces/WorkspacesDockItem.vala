@@ -24,14 +24,16 @@ namespace Docky {
     private ulong prefs_handler_id = 0;
     private uint setup_timer_id = 0;
     private uint redraw_timeout_id = 0;
-    private Gee.HashMap<Wnck.Window, Gee.ArrayList<ulong>> window_signals =
-      new Gee.HashMap<Wnck.Window, Gee.ArrayList<ulong>> ();
+    private Gee.HashMap<Xfw.Window, Gee.ArrayList<ulong>> window_signals =
+      new Gee.HashMap<Xfw.Window, Gee.ArrayList<ulong>> ();
     private int workspace_count = 0;
     private int current_workspace = 0;
     private int rows;
     private int cols;
     private bool is_light_theme;
     private bool needs_update = true;
+    private Xfw.WorkspaceManager? workspace_manager = null;
+    private GLib.List<unowned Xfw.WorkspaceGroup> connected_workspace_groups = new GLib.List<unowned Xfw.WorkspaceGroup> ();
 
     private WorkspacesPreferences workspaces_prefs {
       get { return (WorkspacesPreferences) Prefs; }
@@ -49,6 +51,7 @@ namespace Docky {
 
       is_light_theme = false;
 
+      WindowingAdapter.initialize ();
       setup_workspace_info ();
 
       invert_color_handler_id = workspaces_prefs.notify["InvertColor"].connect (() => {
@@ -58,11 +61,11 @@ namespace Docky {
       connect_screen_signals ();
 
       live_previews_handler_id = workspaces_prefs.notify["LivePreviews"].connect (() => {
-        if (workspaces_prefs.LivePreviews) {
+        if (workspaces_prefs.LivePreviews)
           register_window_tracking (null);
-        } else {
+        else
           unregister_all_window_tracking ();
-        }
+
         queue_redraw ();
       });
 
@@ -77,22 +80,47 @@ namespace Docky {
     }
 
     private void connect_screen_signals () {
-      unowned Wnck.Screen screen = Wnck.Screen.get_default ();
-      screen.active_workspace_changed.connect_after (handle_workspace_changed);
-      screen.workspace_created.connect_after (handle_workspace_count_changed);
-      screen.workspace_destroyed.connect_after (handle_workspace_count_changed);
+      unowned Xfw.Screen screen = WindowingAdapter.get_screen ();
       screen.window_opened.connect_after (handle_window_event);
       screen.window_closed.connect_after (handle_window_closed);
       screen.window_stacking_changed.connect_after (handle_stacking_changed);
+
+      workspace_manager = screen.get_workspace_manager ();
+      if (workspace_manager != null) {
+        workspace_manager.workspace_created.connect_after (handle_workspace_count_changed);
+        workspace_manager.workspace_destroyed.connect_after (handle_workspace_count_changed);
+        workspace_manager.workspace_group_created.connect_after (handle_workspace_group_changed);
+        workspace_manager.workspace_group_destroyed.connect_after (handle_workspace_group_changed);
+      }
+
+      connect_workspace_group_signals ();
+    }
+
+    private void connect_workspace_group_signals () {
+      disconnect_workspace_group_signals ();
+      if (workspace_manager == null)
+        return;
+
+      unowned GLib.List<Xfw.WorkspaceGroup>? groups = workspace_manager.list_workspace_groups ();
+      for (unowned GLib.List<Xfw.WorkspaceGroup>? iter = groups; iter != null; iter = iter.next) {
+        unowned Xfw.WorkspaceGroup? group = iter.data;
+        if (group == null)
+          continue;
+
+        group.active_workspace_changed.connect_after (handle_workspace_changed);
+        group.workspace_added.connect_after (handle_workspace_count_changed);
+        group.workspace_removed.connect_after (handle_workspace_count_changed);
+        group.viewports_changed.connect_after (handle_viewports_changed);
+        connected_workspace_groups.append (group);
+      }
     }
 
     private void setup_theme_signals () {
       var dock = get_dock ();
       if (dock != null) {
         prefs_handler_id = dock.prefs.notify.connect ((s, p) => {
-          if (p.name == "Theme") {
+          if (p.name == "Theme")
             update_cache ();
-          }
         });
 
         update_cache ();
@@ -128,22 +156,41 @@ namespace Docky {
     }
 
     private void disconnect_screen_signals () {
-      unowned Wnck.Screen screen = Wnck.Screen.get_default ();
-      screen.active_workspace_changed.disconnect (handle_workspace_changed);
-      screen.workspace_created.disconnect (handle_workspace_count_changed);
-      screen.workspace_destroyed.disconnect (handle_workspace_count_changed);
+      unowned Xfw.Screen screen = WindowingAdapter.get_screen ();
       screen.window_opened.disconnect (handle_window_event);
       screen.window_closed.disconnect (handle_window_closed);
       screen.window_stacking_changed.disconnect (handle_stacking_changed);
+
+      disconnect_workspace_group_signals ();
+      if (workspace_manager != null) {
+        workspace_manager.workspace_created.disconnect (handle_workspace_count_changed);
+        workspace_manager.workspace_destroyed.disconnect (handle_workspace_count_changed);
+        workspace_manager.workspace_group_created.disconnect (handle_workspace_group_changed);
+        workspace_manager.workspace_group_destroyed.disconnect (handle_workspace_group_changed);
+      }
+
+      workspace_manager = null;
+    }
+
+    private void disconnect_workspace_group_signals () {
+      foreach (unowned Xfw.WorkspaceGroup group in connected_workspace_groups) {
+        if (group == null)
+          continue;
+
+        group.active_workspace_changed.disconnect (handle_workspace_changed);
+        group.workspace_added.disconnect (handle_workspace_count_changed);
+        group.workspace_removed.disconnect (handle_workspace_count_changed);
+        group.viewports_changed.disconnect (handle_viewports_changed);
+      }
+
+      connected_workspace_groups = new GLib.List<unowned Xfw.WorkspaceGroup> ();
     }
 
     private void disconnect_theme_signals () {
       var dock = get_dock ();
-      if (dock != null) {
-        if (prefs_handler_id > 0) {
-          dock.prefs.disconnect (prefs_handler_id);
-          prefs_handler_id = 0;
-        }
+      if (dock != null && prefs_handler_id > 0) {
+        dock.prefs.disconnect (prefs_handler_id);
+        prefs_handler_id = 0;
       }
     }
 
@@ -168,135 +215,155 @@ namespace Docky {
       return 0.299 * color.red + 0.587 * color.green + 0.114 * color.blue;
     }
 
-    private void setup_workspace_info () {
-      unowned Wnck.Screen screen = Wnck.Screen.get_default ();
+    private Gee.ArrayList<Xfw.Workspace> get_sorted_workspaces () {
+      var list = new Gee.ArrayList<Xfw.Workspace> ();
+      unowned Xfw.Screen screen = WindowingAdapter.get_screen ();
+      unowned Xfw.WorkspaceManager manager = screen.get_workspace_manager ();
+      if (manager == null)
+        return list;
 
-      current_workspace = screen.get_active_workspace () ? .get_number () ?? 0;
-      workspace_count = screen.get_workspace_count ();
+      unowned GLib.List<Xfw.Workspace>? workspaces = manager.list_workspaces ();
+      for (unowned GLib.List<Xfw.Workspace>? iter = workspaces; iter != null; iter = iter.next) {
+        unowned Xfw.Workspace? workspace = iter.data;
+        if (workspace != null)
+          list.add (workspace);
+      }
 
-      Text = _("Workspace %d of %d").printf (current_workspace + 1, workspace_count);
+      list.sort ((a, b) => {
+        int a_num = (int) a.get_number ();
+        int b_num = (int) b.get_number ();
+        if (a_num < b_num)
+          return -1;
+        if (a_num > b_num)
+          return 1;
+        return 0;
+      });
+
+      return list;
     }
 
-    [CCode (instance_pos = -1)]
-    private void handle_workspace_changed (Wnck.Screen screen, Wnck.Workspace? previous) {
-      bool changed = false;
+    private Xfw.Workspace? get_workspace_by_index (int index) {
+      var workspaces = get_sorted_workspaces ();
+      if (index < 0 || index >= workspaces.size)
+        return null;
 
-      unowned Wnck.Workspace? active_workspace = screen.get_active_workspace ();
+      return workspaces[index];
+    }
+
+    private void setup_workspace_info () {
+      var workspaces = get_sorted_workspaces ();
+      workspace_count = workspaces.size;
+
+      unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
+      current_workspace = 0;
       if (active_workspace != null) {
-        int new_workspace = active_workspace.get_number ();
-
-        if (new_workspace != current_workspace) {
-          current_workspace = new_workspace;
-          debug ("Current workspace changed to %d\n", current_workspace);
-          changed = true;
+        for (int i = 0; i < workspaces.size; i++) {
+          if (workspaces[i] == active_workspace) {
+            current_workspace = i;
+            break;
+          }
         }
       }
 
-      int new_count = screen.get_workspace_count ();
-      if (new_count != workspace_count) {
-        workspace_count = new_count;
-        debug ("Workspace count changed to %d\n", workspace_count);
-        changed = true;
-      }
-
-      if (changed) {
+      if (workspace_count <= 0)
+        Text = _("Workspaces");
+      else
         Text = _("Workspace %d of %d").printf (current_workspace + 1, workspace_count);
-        queue_redraw ();
-      }
     }
 
     [CCode (instance_pos = -1)]
-    private void handle_workspace_count_changed (Wnck.Screen screen, Wnck.Workspace? workspace) {
-      int new_count = screen.get_workspace_count ();
-
-      if (new_count != workspace_count) {
-        workspace_count = new_count;
-        debug ("Workspace count changed to %d\n", workspace_count);
-        Text = _("Workspace %d of %d").printf (current_workspace + 1, workspace_count);
-        queue_redraw ();
-      }
+    private void handle_workspace_changed (Xfw.Workspace? previous) {
+      setup_workspace_info ();
+      queue_redraw ();
     }
 
     [CCode (instance_pos = -1)]
-    private void handle_window_event (Wnck.Screen screen, Wnck.Window window) {
+    private void handle_workspace_count_changed (Xfw.Workspace workspace) {
+      setup_workspace_info ();
+      queue_redraw ();
+    }
+
+    [CCode (instance_pos = -1)]
+    private void handle_workspace_group_changed (Xfw.WorkspaceGroup group) {
+      connect_workspace_group_signals ();
+      setup_workspace_info ();
+      queue_redraw ();
+    }
+
+    [CCode (instance_pos = -1)]
+    private void handle_viewports_changed () {
+      setup_workspace_info ();
+      queue_redraw ();
+    }
+
+    [CCode (instance_pos = -1)]
+    private void handle_window_event (Xfw.Window window) {
       register_window_tracking (window);
       queue_redraw ();
     }
 
     [CCode (instance_pos = -1)]
-    private void handle_stacking_changed (Wnck.Screen screen) {
+    private void handle_stacking_changed () {
       queue_redraw ();
     }
 
     [CCode (instance_pos = -1)]
-    private void handle_window_closed (Wnck.Screen screen, Wnck.Window window) {
+    private void handle_window_closed (Xfw.Window window) {
       unregister_window_tracking (window);
       queue_redraw ();
     }
 
-    private void register_window_tracking (Wnck.Window? new_window) {
-      unowned Wnck.Screen screen = Wnck.Screen.get_default ();
-      if (!workspaces_prefs.LivePreviews) {
+    private void register_window_tracking (Xfw.Window? new_window) {
+      if (!workspaces_prefs.LivePreviews)
         return;
-      }
 
-      // If a specific window was provided, just track that one
       if (new_window != null) {
         if (!window_signals.has_key (new_window)) {
-          // Create a map to store multiple signal IDs per window
-          if (window_signals[new_window] == null) {
+          if (window_signals[new_window] == null)
             window_signals[new_window] = new Gee.ArrayList<ulong> ();
-          }
 
-          // Connect to geometry changes
           ulong geom_handler_id = new_window.geometry_changed.connect (() => {
             queue_redraw ();
           });
           window_signals[new_window].add (geom_handler_id);
 
-          // Connect to state changes
           ulong state_handler_id = new_window.state_changed.connect ((changed_mask, new_state) => {
-            Wnck.WindowState interesting_states = Wnck.WindowState.MINIMIZED
-              | Wnck.WindowState.MAXIMIZED_HORIZONTALLY
-              | Wnck.WindowState.MAXIMIZED_VERTICALLY;
-            if ((changed_mask & interesting_states) != 0) {
+            Xfw.WindowState interesting_states = Xfw.WindowState.MINIMIZED
+              | Xfw.WindowState.MAXIMIZED;
+            if ((changed_mask & interesting_states) != 0)
               queue_redraw ();
-            }
           });
           window_signals[new_window].add (state_handler_id);
         }
         return;
       }
 
-      // Otherwise, track all existing windows
-      foreach (unowned Wnck.Window window in screen.get_windows ()) {
+      unowned Xfw.Screen screen = WindowingAdapter.get_screen ();
+      foreach (unowned Xfw.Window window in screen.get_windows ())
         register_window_tracking (window);
-      }
     }
 
-    private void unregister_window_tracking (Wnck.Window window) {
+    private void unregister_window_tracking (Xfw.Window window) {
       if (window_signals.has_key (window)) {
         var handler_ids = window_signals[window];
-        foreach (ulong id in handler_ids) {
+        foreach (ulong id in handler_ids)
           window.disconnect (id);
-        }
         window_signals.unset (window);
       }
     }
 
     private void unregister_all_window_tracking () {
       foreach (var entry in window_signals.entries) {
-        Wnck.Window window = entry.key;
+        Xfw.Window window = entry.key;
         var handler_ids = entry.value;
-        foreach (ulong id in handler_ids) {
+        foreach (ulong id in handler_ids)
           window.disconnect (id);
-        }
       }
       window_signals.clear ();
     }
 
     protected override AnimationType on_clicked (PopupButton button, Gdk.ModifierType mod, uint32 event_time) {
-      if (button == PopupButton.LEFT) {
+      if (button == PopupButton.LEFT && workspace_count > 0) {
         int next_workspace = (current_workspace + 1) % workspace_count;
         switch_to_workspace (next_workspace);
       }
@@ -305,13 +372,15 @@ namespace Docky {
     }
 
     protected override AnimationType on_scrolled (Gdk.ScrollDirection direction, Gdk.ModifierType mod, uint32 event_time) {
+      if (workspace_count <= 0)
+        return AnimationType.NONE;
+
       int new_workspace = current_workspace;
 
-      if (direction == Gdk.ScrollDirection.UP || direction == Gdk.ScrollDirection.LEFT) {
+      if (direction == Gdk.ScrollDirection.UP || direction == Gdk.ScrollDirection.LEFT)
         new_workspace = (current_workspace - 1 + workspace_count) % workspace_count;
-      } else if (direction == Gdk.ScrollDirection.DOWN || direction == Gdk.ScrollDirection.RIGHT) {
+      else if (direction == Gdk.ScrollDirection.DOWN || direction == Gdk.ScrollDirection.RIGHT)
         new_workspace = (current_workspace + 1) % workspace_count;
-      }
 
       switch_to_workspace (new_workspace);
 
@@ -319,22 +388,23 @@ namespace Docky {
     }
 
     private void switch_to_workspace (int workspace_num) {
-      if (workspace_num == current_workspace) {
+      if (workspace_num == current_workspace)
         return;
-      }
 
-      unowned Wnck.Screen screen = Wnck.Screen.get_default ();
-      unowned Wnck.Workspace? workspace = screen.get_workspace (workspace_num);
+      Xfw.Workspace? workspace = get_workspace_by_index (workspace_num);
+      if (workspace == null)
+        return;
 
-      if (workspace != null) {
-        workspace.activate (Gtk.get_current_event_time ());
+      try {
+        workspace.activate ();
+      } catch (Error e) {
+        warning ("Failed to activate workspace: %s", e.message);
       }
     }
 
     private void queue_redraw () {
-      if (redraw_timeout_id > 0) {
+      if (redraw_timeout_id > 0)
         Source.remove (redraw_timeout_id);
-      }
 
       redraw_timeout_id = Timeout.add (100, () => {
         redraw_timeout_id = 0;
@@ -346,9 +416,8 @@ namespace Docky {
     protected override void draw_icon (Surface surface) {
       if (needs_update) {
         bool updated = update_cache ();
-        if (!updated) {
+        if (!updated)
           is_light_theme = false;
-        }
       }
 
       int width = surface.Width;
@@ -361,9 +430,8 @@ namespace Docky {
       cr.paint ();
       cr.restore ();
 
-      if (workspace_count <= 0) {
+      if (workspace_count <= 0)
         return;
-      }
 
       rows = cols = 1;
 
@@ -380,9 +448,9 @@ namespace Docky {
         rows = (int) Math.ceil ((double) workspace_count / cols);
       }
 
-      unowned Wnck.Screen screen = Wnck.Screen.get_default ();
-      int screen_width = screen.get_width ();
-      int screen_height = screen.get_height ();
+      unowned Gdk.Screen? gdk_screen = Gdk.Screen.get_default ();
+      int screen_width = (gdk_screen != null ? gdk_screen.get_width () : 1920);
+      int screen_height = (gdk_screen != null ? gdk_screen.get_height () : 1080);
       bool is_horizontal = screen_width >= screen_height;
 
       double aspect_ratio = is_horizontal ? 4.0 / 3.0 : 3.0 / 4.0;
@@ -444,16 +512,14 @@ namespace Docky {
       cr.set_operator (Cairo.Operator.OVER);
 
       bool use_dark = !is_light_theme;
-      if (workspaces_prefs.InvertColor) {
+      if (workspaces_prefs.InvertColor)
         use_dark = !use_dark;
-      }
 
       cr.rectangle (x_padded, y_padded, width_padded, height_padded);
-      if (use_dark) {
+      if (use_dark)
         cr.set_source_rgba (0.13, 0.13, 0.15, 0.95);
-      } else {
+      else
         cr.set_source_rgba (0.92, 0.92, 0.94, 0.95);
-      }
       cr.fill ();
 
       int x_inner = x_padded + border;
@@ -464,65 +530,64 @@ namespace Docky {
       cr.rectangle (x_inner, y_inner, width_inner, height_inner);
 
       if (use_dark) {
-        if (workspace_num == current_workspace) {
+        if (workspace_num == current_workspace)
           cr.set_source_rgba (0.15, 0.25, 0.40, 1.0);
-        } else {
+        else
           cr.set_source_rgba (0.22, 0.22, 0.25, 1.0);
-        }
       } else {
-        if (workspace_num == current_workspace) {
+        if (workspace_num == current_workspace)
           cr.set_source_rgba (0.90, 0.95, 1.0, 1.0);
-        } else {
+        else
           cr.set_source_rgba (0.82, 0.82, 0.85, 1.0);
-        }
       }
       cr.fill ();
 
       if (workspaces_prefs.LivePreviews) {
-        unowned Wnck.Screen screen = Wnck.Screen.get_default ();
-        unowned Wnck.Workspace workspace = screen.get_workspace (workspace_num);
+        Xfw.Workspace? workspace = get_workspace_by_index (workspace_num);
+        unowned Xfw.Screen screen = WindowingAdapter.get_screen ();
+        unowned Gdk.Screen? gdk_screen = Gdk.Screen.get_default ();
+        int screen_width = (gdk_screen != null ? gdk_screen.get_width () : 1920);
+        int screen_height = (gdk_screen != null ? gdk_screen.get_height () : 1080);
 
-        if (workspace != null) {
-          foreach (unowned Wnck.Window window in screen.get_windows ()) {
-            if (window.is_on_workspace (workspace) &&
-                !window.is_minimized () &&
-                window.get_window_type () == Wnck.WindowType.NORMAL) {
+        foreach (unowned Xfw.Window window in screen.get_windows ()) {
+          if (window == null)
+            continue;
 
-              int win_x, win_y, win_width, win_height;
-              window.get_geometry (out win_x, out win_y, out win_width, out win_height);
+          if (workspace != null && !WindowingAdapter.is_window_visible_on_workspace (window, workspace))
+            continue;
 
-              int screen_width = screen.get_width ();
-              int screen_height = screen.get_height ();
+          if (window.is_minimized () || window.get_window_type () != Xfw.WindowType.NORMAL)
+            continue;
 
-              int preview_x = x_inner + (win_x * width_inner / screen_width);
-              int preview_y = y_inner + (win_y * height_inner / screen_height);
-              int preview_width = win_width * width_inner / screen_width;
-              int preview_height = win_height * height_inner / screen_height;
+          unowned Gdk.Rectangle? window_geo = window.get_geometry ();
+          if (window_geo == null)
+            continue;
 
-              preview_width = int.max (preview_width, 3);
-              preview_height = int.max (preview_height, 3);
+          int preview_x = x_inner + (window_geo.x * width_inner / int.max (screen_width, 1));
+          int preview_y = y_inner + (window_geo.y * height_inner / int.max (screen_height, 1));
+          int preview_width = window_geo.width * width_inner / int.max (screen_width, 1);
+          int preview_height = window_geo.height * height_inner / int.max (screen_height, 1);
 
-              cr.rectangle (preview_x, preview_y, preview_width, preview_height);
+          preview_width = int.max (preview_width, 3);
+          preview_height = int.max (preview_height, 3);
 
-              Gdk.RGBA window_color;
-              if (use_dark) {
-                if (workspace_num == current_workspace) {
-                  window_color = { 0.35, 0.55, 0.85, 0.7 };
-                } else {
-                  window_color = { 0.75, 0.75, 0.78, 0.7 };
-                }
-              } else {
-                if (workspace_num == current_workspace) {
-                  window_color = { 0.0, 0.4, 0.8, 0.7 };
-                } else {
-                  window_color = { 0.3, 0.3, 0.33, 0.7 };
-                }
-              }
+          cr.rectangle (preview_x, preview_y, preview_width, preview_height);
 
-              cr.set_source_rgba (window_color.red, window_color.green, window_color.blue, window_color.alpha);
-              cr.fill ();
-            }
+          Gdk.RGBA window_color;
+          if (use_dark) {
+            if (workspace_num == current_workspace)
+              window_color = { 0.35, 0.55, 0.85, 0.7 };
+            else
+              window_color = { 0.75, 0.75, 0.78, 0.7 };
+          } else {
+            if (workspace_num == current_workspace)
+              window_color = { 0.0, 0.4, 0.8, 0.7 };
+            else
+              window_color = { 0.3, 0.3, 0.33, 0.7 };
           }
+
+          cr.set_source_rgba (window_color.red, window_color.green, window_color.blue, window_color.alpha);
+          cr.fill ();
         }
       }
 
@@ -531,19 +596,20 @@ namespace Docky {
 
     public override Gee.ArrayList<Gtk.MenuItem> get_menu_items () {
       var items = new Gee.ArrayList<Gtk.MenuItem> ();
-      unowned Wnck.Screen screen = Wnck.Screen.get_default ();
+      var workspaces = get_sorted_workspaces ();
 
-      for (int i = 0; i < workspace_count; i++) {
-        unowned Wnck.Workspace? workspace = screen.get_workspace (i);
-        string name = workspace != null? workspace.get_name () : _("Workspace %d").printf (i + 1);
+      for (int i = 0; i < workspaces.size; i++) {
+        var workspace = workspaces[i];
+        string name = workspace.get_name ();
+        if (name == null || name == "")
+          name = _("Workspace %d").printf (i + 1);
 
         var item = new Gtk.MenuItem.with_label (name);
 
         if (i == current_workspace) {
           var label = item.get_child () as Gtk.Label;
-          if (label != null) {
+          if (label != null)
             label.set_markup ("<b>" + label.get_text () + "</b>");
-          }
         }
 
         int workspace_num = i;
@@ -554,8 +620,7 @@ namespace Docky {
         items.add (item);
       }
 
-      var separator_item = new Gtk.SeparatorMenuItem ();
-      items.add (separator_item);
+      items.add (new Gtk.SeparatorMenuItem ());
 
       var invert_item = new Gtk.CheckMenuItem.with_mnemonic (_("_Invert Color"));
       invert_item.active = workspaces_prefs.InvertColor;

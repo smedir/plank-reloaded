@@ -101,7 +101,6 @@ namespace Plank {
     Gdk.Rectangle last_window_rect;
 
     string? last_window_name = null;
-    ulong last_window_xid = 0;
     int last_window_workspace_id = -1;
     Xfw.WorkspaceManager? workspace_manager = null;
     GLib.List<unowned Xfw.WorkspaceGroup> connected_workspace_groups = new GLib.List<unowned Xfw.WorkspaceGroup> ();
@@ -186,8 +185,10 @@ namespace Plank {
 
       if (barrier != 0) {
         unowned Gdk.X11.Display gdk_display = (controller.window.get_display () as Gdk.X11.Display);
-        unowned X.Display display = gdk_display.get_xdisplay ();
-        XFixes.destroy_pointer_barrier (display, barrier);
+        if (gdk_display != null) {
+          unowned X.Display display = gdk_display.get_xdisplay ();
+          XFixes.destroy_pointer_barrier (display, barrier);
+        }
         barrier = 0;
       }
 #endif
@@ -456,8 +457,13 @@ namespace Plank {
       unowned Xfw.Workspace? active_workspace = WindowingAdapter.get_active_workspace ();
 
       if (active_window != null && active_workspace != null) {
-        unowned Xfw.Application active_application = active_window.get_application ();
-        foreach (var w in screen.get_windows ()) {
+        unowned Xfw.Application? active_application = active_window.get_application ();
+        unowned GLib.List<Xfw.Window>? windows = screen.get_windows ();
+        for (unowned GLib.List<Xfw.Window>? iter = windows; iter != null; iter = iter.next) {
+          unowned Xfw.Window? w = iter.data;
+          if (w == null)
+            continue;
+
           if (w.is_minimized ())
             continue;
           var type = w.get_window_type ();
@@ -466,7 +472,9 @@ namespace Plank {
             continue;
           if (!WindowingAdapter.is_window_visible_on_workspace (w, active_workspace))
             continue;
-          unowned Xfw.Application app = w.get_application ();
+          unowned Xfw.Application? app = w.get_application ();
+          if (app == null)
+            continue;
           uint32 pid = WindowingAdapter.window_pid_for_application (app, w);
           if (pid == plank_pid)
             continue;
@@ -474,7 +482,7 @@ namespace Plank {
           if (window_geometry (w).intersect (dock_rect, null)) {
             intersect = true;
 
-            if (!WindowingAdapter.application_owns_window (active_application, w))
+            if (active_application == null || !WindowingAdapter.application_owns_window (active_application, w))
               continue;
 
             active_intersect = true;
@@ -492,18 +500,30 @@ namespace Plank {
         }
 
         last_window_name = active_window.get_name ();
-        last_window_xid = (ulong) active_window.x11_get_xid ();
-        last_window_workspace_id = active_workspace.get_number ();
+        last_window_workspace_id = (int) active_workspace.get_number ();
       } else {
         // Hack to prevent dock from showing up on Steam menu clicks.
         if (last_window_name == "Steam") {
-          unowned Xfw.Window? existing_window = WindowingAdapter.get_window_for_xid ((uint32) last_window_xid);
+          bool existing_window = false;
+          if (active_workspace != null) {
+            unowned GLib.List<Xfw.Window>? windows = screen.get_windows ();
+            for (unowned GLib.List<Xfw.Window>? iter = windows; iter != null; iter = iter.next) {
+              unowned Xfw.Window? w = iter.data;
+              if (w == null)
+                continue;
 
-          if (existing_window != null && active_workspace != null && last_window_workspace_id == active_workspace.get_number ()) {
+              unowned string? window_name = w.get_name ();
+              if (window_name == "Steam" && WindowingAdapter.is_window_visible_on_workspace (w, active_workspace)) {
+                existing_window = true;
+                break;
+              }
+            }
+          }
+
+          if (existing_window && active_workspace != null && last_window_workspace_id == active_workspace.get_number ()) {
             ignore_update = true;
           } else {
             last_window_name = null;
-            last_window_xid = 0;
             last_window_workspace_id = -1;
           }
         }
@@ -569,7 +589,8 @@ namespace Plank {
       if (workspace_manager == null)
         return;
 
-      for (var iter = workspace_manager.list_workspace_groups (); iter != null; iter = iter.next) {
+      unowned GLib.List<Xfw.WorkspaceGroup>? groups = workspace_manager.list_workspace_groups ();
+      for (unowned GLib.List<Xfw.WorkspaceGroup>? iter = groups; iter != null; iter = iter.next) {
         unowned Xfw.WorkspaceGroup? group = iter.data;
         if (group == null)
           continue;
@@ -677,6 +698,12 @@ namespace Plank {
 #if HAVE_BARRIERS
     void initialize_barriers_support () {
       unowned Gdk.X11.Display gdk_display = (controller.window.get_display () as Gdk.X11.Display);
+      if (gdk_display == null) {
+        debug ("Barriers disabled (non-X11 display)");
+        barriers_supported = false;
+        return;
+      }
+
       unowned X.Display display = gdk_display.get_xdisplay ();
       int error_base, first_event_return;
 
@@ -792,6 +819,12 @@ namespace Plank {
         return;
 
       unowned Gdk.X11.Display gdk_display = (controller.window.get_display () as Gdk.X11.Display);
+      if (gdk_display == null) {
+        barriers_supported = false;
+        barrier = 0;
+        return;
+      }
+
       unowned X.Display display = gdk_display.get_xdisplay ();
 
       if (barrier > 0) {

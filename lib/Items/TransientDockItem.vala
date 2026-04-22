@@ -44,7 +44,7 @@ namespace Plank
 		construct
 		{
 			if (App != null) {
-				unowned string? launcher = launcher_uri_for_application (App);
+				string? launcher = launcher_uri_for_application (App);
 				if (launcher == null || launcher == "") {
 					Text = App.get_name ();
 					update_forced_pixbuf ();

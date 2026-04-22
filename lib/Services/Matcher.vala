@@ -58,7 +58,8 @@ namespace Plank {
       screen.window_closed.connect_after (handle_window_closed);
       screen.active_window_changed.connect_after (handle_active_window_changed);
 
-      for (var iter = screen.get_windows (); iter != null; iter = iter.next) {
+      unowned GLib.List<Xfw.Window>? windows = screen.get_windows ();
+      for (unowned GLib.List<Xfw.Window>? iter = windows; iter != null; iter = iter.next) {
         unowned Xfw.Window? window = iter.data;
         if (window == null)
           continue;
@@ -85,7 +86,10 @@ namespace Plank {
       if (emit_signals)
         window_opened (window);
 
-      unowned Xfw.Application app = window.get_application ();
+      unowned Xfw.Application? app = window.get_application ();
+      if (app == null)
+        return;
+
       int count = app_window_counts.has_key (app) ? app_window_counts.get (app) : 0;
       app_window_counts.set (app, count + 1);
       if (count == 0 && emit_signals)
@@ -98,7 +102,10 @@ namespace Plank {
 
       window_closed (window);
 
-      unowned Xfw.Application app = window.get_application ();
+      unowned Xfw.Application? app = window.get_application ();
+      if (app == null)
+        return;
+
       int count = app_window_counts.has_key (app) ? app_window_counts.get (app) : 0;
       if (count <= 1) {
         app_window_counts.unset (app);

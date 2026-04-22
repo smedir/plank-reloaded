@@ -147,7 +147,7 @@ namespace Plank {
       add (new_item);
     }
 
-    void app_closed (DockItem item) {
+    void handle_item_app_closed (DockItem item) {
       if (item is TransientDockItem
           && !(((TransientDockItem) item).has_unity_info ()))
         remove (item);
@@ -219,7 +219,8 @@ namespace Plank {
       if (workspace_manager == null)
         return;
 
-      for (var iter = workspace_manager.list_workspace_groups (); iter != null; iter = iter.next) {
+      unowned GLib.List<Xfw.WorkspaceGroup>? groups = workspace_manager.list_workspace_groups ();
+      for (unowned GLib.List<Xfw.WorkspaceGroup>? iter = groups; iter != null; iter = iter.next) {
         unowned Xfw.WorkspaceGroup? group = iter.data;
         if (group == null)
           continue;
@@ -296,7 +297,7 @@ namespace Plank {
 
       unowned ApplicationDockItem? appitem = (element as ApplicationDockItem);
       if (appitem != null) {
-        appitem.app_closed.connect (app_closed);
+        appitem.app_closed.connect (handle_item_app_closed);
         appitem.pin_launcher.connect (pin_item);
       }
     }
@@ -306,7 +307,7 @@ namespace Plank {
 
       unowned ApplicationDockItem? appitem = (element as ApplicationDockItem);
       if (appitem != null) {
-        appitem.app_closed.disconnect (app_closed);
+        appitem.app_closed.disconnect (handle_item_app_closed);
         appitem.pin_launcher.disconnect (pin_item);
       }
     }

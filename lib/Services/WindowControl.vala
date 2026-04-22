@@ -201,7 +201,7 @@ namespace Plank {
 
     static int find_active_window_index (GLib.List<unowned Xfw.Window> windows) {
       int i = 0;
-      for (var iter = windows; iter != null; iter = iter.next) {
+      for (unowned GLib.List<unowned Xfw.Window>? iter = windows; iter != null; iter = iter.next) {
         unowned Xfw.Window? window = iter.data;
         if (window != null && window.is_active ())
           return i;
@@ -263,7 +263,7 @@ namespace Plank {
 
     static GLib.List<unowned Xfw.Window> filter_windows_on_workspace (GLib.List<unowned Xfw.Window> windows, Xfw.Workspace workspace) {
       var filtered = new GLib.List<unowned Xfw.Window> ();
-      for (var iter = windows; iter != null; iter = iter.next) {
+      for (unowned GLib.List<unowned Xfw.Window>? iter = windows; iter != null; iter = iter.next) {
         unowned Xfw.Window? window = iter.data;
         if (window != null && WindowingAdapter.is_window_visible_on_workspace (window, workspace))
           filtered.append (window);
@@ -312,7 +312,7 @@ namespace Plank {
       var windows = new GLib.List<unowned Xfw.Window> ();
 
       unowned GLib.List<Xfw.Window>? stack = WindowingAdapter.get_windows_stacked ();
-      for (var iter = stack; iter != null; iter = iter.next) {
+      for (unowned GLib.List<Xfw.Window>? iter = stack; iter != null; iter = iter.next) {
         unowned Xfw.Window? window = iter.data;
         if (window == null)
           continue;
@@ -324,7 +324,8 @@ namespace Plank {
       if (windows.length () > 0)
         return windows;
 
-      for (var iter = app.get_windows (); iter != null; iter = iter.next) {
+      unowned GLib.List<Xfw.Window>? app_windows = app.get_windows ();
+      for (unowned GLib.List<Xfw.Window>? iter = app_windows; iter != null; iter = iter.next) {
         unowned Xfw.Window? window = iter.data;
         if (window != null)
           windows.append (window);

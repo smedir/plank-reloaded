@@ -48,7 +48,7 @@ namespace Plank {
         return null;
 
       unowned GLib.List<Xfw.WorkspaceGroup>? groups = manager.list_workspace_groups ();
-      for (var iter = groups; iter != null; iter = iter.next) {
+      for (unowned GLib.List<Xfw.WorkspaceGroup>? iter = groups; iter != null; iter = iter.next) {
         unowned Xfw.WorkspaceGroup? group = iter.data;
         if (group != null)
           return group;
@@ -70,7 +70,7 @@ namespace Plank {
         return null;
 
       unowned GLib.List<Xfw.WorkspaceGroup>? groups = manager.list_workspace_groups ();
-      for (var iter = groups; iter != null; iter = iter.next) {
+      for (unowned GLib.List<Xfw.WorkspaceGroup>? iter = groups; iter != null; iter = iter.next) {
         unowned Xfw.WorkspaceGroup? group = iter.data;
         if (group == null)
           continue;
@@ -102,29 +102,14 @@ namespace Plank {
       return get_screen ().get_windows ();
     }
 
-    public static unowned Xfw.Window? get_window_for_xid (uint32 xid) {
-      for (var iter = get_windows_stacked (); iter != null; iter = iter.next) {
-        unowned Xfw.Window? window = iter.data;
-        if (window != null && (uint32) window.x11_get_xid () == xid)
-          return window;
-      }
-
-      for (var iter = get_windows (); iter != null; iter = iter.next) {
-        unowned Xfw.Window? window = iter.data;
-        if (window != null && (uint32) window.x11_get_xid () == xid)
-          return window;
-      }
-
-      return null;
-    }
-
     public static bool application_owns_window (Xfw.Application app, Xfw.Window window) {
       if (app.get_instance (window) != null)
         return true;
 
       // Fallback for backends where instance mapping can be missing (e.g. some Chrome windows):
       // treat the window as belonging to the owning Xfw.Application if it is present in app windows.
-      for (var iter = app.get_windows (); iter != null; iter = iter.next) {
+      unowned GLib.List<Xfw.Window>? app_windows = app.get_windows ();
+      for (unowned GLib.List<Xfw.Window>? iter = app_windows; iter != null; iter = iter.next) {
         unowned Xfw.Window? app_window = iter.data;
         if (app_window == window)
           return true;
@@ -140,7 +125,8 @@ namespace Plank {
 
       // Fallback when no instance is available for this window:
       // collapse to one logical instance for the application.
-      for (var iter = app.get_instances (); iter != null; iter = iter.next) {
+      unowned GLib.List<Xfw.ApplicationInstance>? instances = app.get_instances ();
+      for (unowned GLib.List<Xfw.ApplicationInstance>? iter = instances; iter != null; iter = iter.next) {
         unowned Xfw.ApplicationInstance? app_instance = iter.data;
         if (app_instance != null)
           return (uint32) app_instance.get_pid ();
@@ -150,7 +136,8 @@ namespace Plank {
     }
 
     public static unowned Xfw.Seat? get_default_seat () {
-      for (var iter = get_screen ().get_seats (); iter != null; iter = iter.next) {
+      unowned GLib.List<Xfw.Seat>? seats = get_screen ().get_seats ();
+      for (unowned GLib.List<Xfw.Seat>? iter = seats; iter != null; iter = iter.next) {
         unowned Xfw.Seat? seat = iter.data;
         if (seat != null)
           return seat;
@@ -191,14 +178,6 @@ namespace Plank {
       } catch (Error e) {
         warning ("Failed to set maximized state via Xfw: %s", e.message);
       }
-    }
-
-    public static void set_window_icon_geometry_by_xid (uint32 xid, Gdk.Rectangle rect) {
-      unowned Xfw.Window? window = get_window_for_xid (xid);
-      if (window == null)
-        return;
-
-      set_window_icon_geometry (window, rect);
     }
 
     public static void set_window_icon_geometry (Xfw.Window window, Gdk.Rectangle rect) {

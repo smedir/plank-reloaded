@@ -15,6 +15,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 //
 
+using Plank;
+
 /**
  * Initializes the docklet plugin.
  *
@@ -66,10 +68,14 @@ namespace Docky {
      * @return true if workspaces are supported, false otherwise
      */
     public bool is_supported () {
-      unowned Wnck.Screen screen = Wnck.Screen.get_default ();
-      int workspace_count = screen.get_workspace_count ();
+      WindowingAdapter.initialize ();
+      unowned Xfw.Screen screen = WindowingAdapter.get_screen ();
+      unowned Xfw.WorkspaceManager manager = screen.get_workspace_manager ();
+      if (manager == null)
+        return false;
 
-      return workspace_count > 0;
+      unowned GLib.List<Xfw.Workspace>? workspaces = manager.list_workspaces ();
+      return (workspaces != null && workspaces.length () > 0);
     }
 
     /**
